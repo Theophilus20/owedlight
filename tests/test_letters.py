@@ -444,3 +444,29 @@ def test_a_broken_connector_list(store, monkeypatch):
         assert not gw.has("agentmail")
         with pytest.raises(Unavailable):
             services.inbox(gw)
+
+
+def test_deepgram_is_not_asked_for_anything_it_does_not_forward(store, gw, fake, ready):
+    assert fake.spoken and not [path for _, path in fake.calls if "/deepgram/" in path and "speak" not in path]
+
+
+def test_finding_a_letter_by_what_it_means(store, gw, fake, ready):
+    letters.receive(store, {"event_type": "message.received", "event_id": "a1", "message": {
+        "from": "Billing <b@company.example>", "subject": "Your account", "text": "We have put a credit of 4,000 naira on your meter."}})
+    exact, near, trouble = letters.find(store, gw, "credit naira")
+    assert exact == ["answer-1"] and not trouble
+    exact, near, trouble = letters.find(store, gw, "fidia")  # "compensation" in Swahili. The answer is in English
+    assert not exact and near[0] == "answer-1" and not trouble
+    everything = letters.mail(store)
+    assert "letter-1" in everything and not any(x in text for text in everything.values() for x in ("Ada Obi", "0101234567"))
+    before = len(fake.calls)
+    assert services.learn(gw, everything) == 0 and len(fake.calls) == before  # nothing new, nothing sent
+
+
+def test_finding_still_works_without_pinecone(store, gw, fake, ready, monkeypatch):
+    fake.only = ("agentmail",)
+    plain = Gateway(store, fake.listing)
+    assert letters.find(store, plain, "hours a day") == (["letter-1"], [], "")
+    assert not letters.find(store, plain, "giraffe")[0]
+    monkeypatch.setattr(services, "learn", lambda *_: (_ for _ in ()).throw(Unavailable("Pinecone answered 500.")))
+    assert letters.find(store, gw, "hours a day") == (["letter-1"], [], "Pinecone answered 500.")

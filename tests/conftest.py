@@ -25,7 +25,7 @@ class Phone:
         self.store, self.tz, self.seq = store, tz, 0
         got = events.pair(store, events.new_code(store, name, now=1), now=1)
         self.id, self.secret = got["id"], got["secret"]
-        self.waiting = []
+        self.waiting, self.sense = [], ""
 
     def at(self, text):
         return int(datetime.fromisoformat(text).replace(tzinfo=ZoneInfo(self.tz)).timestamp())
@@ -38,7 +38,7 @@ class Phone:
 
     def raw(self, sent, batch=None):
         import json
-        body = {"device": self.id, "sent": sent * 1000, "events": batch or self.waiting}
+        body = {"device": self.id, "sent": sent * 1000, "events": batch or self.waiting, **({"sense": self.sense} if self.sense else {})}
         return json.dumps(body).encode()
 
     def send(self, now):

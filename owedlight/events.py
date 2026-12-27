@@ -151,6 +151,8 @@ def accept(store, device_id, raw, sign, now=None):
                 (device["id"], seq, item["kind"], power, round(on_device + drift), int(on_device),
                  int(received), gap, level))
             saved += done.rowcount
+        if message.get("sense") == "net":  # it watches the Wi-Fi, because its browser hides the charger
+            db.execute("insert or ignore into settings values (?, '1')", ("net." + device["id"],))
         last = db.execute("select max(seq) from events where device = ?", (device["id"],)).fetchone()[0]
     return {"saved": saved, "last": last, "time": int(received * 1000)}
 

@@ -52,6 +52,35 @@ def length_words(seconds):
     return " ".join(p for p in (f"{h} h" if h else "", f"{m} min" if m or not h else "") if p)
 
 
+def exact_words(seconds):
+    h, m, s = seconds // 3600, seconds // 60 % 60, seconds % 60
+    return " ".join(p for p in (f"{h} h" if h else "", f"{m} min" if m else "", f"{s} s" if s and not h else "") if p) or "0 s"
+
+
+def times_letter(store, owner="", account="", meter="", line=""):
+    """A letter with the start and end of every cut, to the second. None if the record has no cut."""
+    tz, cuts = store.get("tz"), record.cuts(record.timeline(store))
+    if not cuts:
+        return None
+
+    def at(moment):
+        return datetime.fromtimestamp(moment, ZoneInfo(tz)).strftime("%H:%M:%S")
+
+    def day(moment):
+        return day_words(record.local_day(moment, tz).isoformat())
+    listed = "\n".join(f"- {day(c['from'])}, {at(c['from'])} to {'' if day(c['to']) == day(c['from']) else day(c['to']) + ', '}{at(c['to'])}"
+                       f" ({exact_words(c['to'] - c['from'])})" for c in cuts)
+    many, dates = len(cuts) > 1, sorted({record.local_day(c[k], tz) for c in cuts for k in ("from", "to")})
+    total = f"\n\nThat is {exact_words(sum(c['to'] - c['from'] for c in cuts))} in all." if many else ""
+    numbers = "\n".join(f"{name} {value}" for name, value in (("Account", account), ("Meter", meter)) if value)
+    body = (f"Hello,\n\nMy home had no electricity at {'these times' if many else 'this time'}:\n\n{listed}{total}\n\n"
+            f"A device in my home wrote down each time as it happened. Please send me the times you recorded for "
+            f"{f'my line ({line})' if line else 'the line that supplies my home'} on the same {'dates' if len(dates) > 1 else 'date'}, "
+            f"and tell me whether a payment is due.{END}{owner or NO_NAME}\n{numbers or NO_NUMBER}")
+    first, last = dates[0].isoformat(), dates[-1].isoformat()
+    return f"{'Power cuts' if many else 'Power cut'} at my home, {span_words(first, last) if first != last else day_words(first)}", body
+
+
 def record_csv(store, first, last):
     """The table that goes with a letter: one line a day, and one line a cut."""
     tz, rows = store.get("tz"), ["date,hours_light,hours_dark,hours_not_confirmed,hours_not_watched,cuts"]
@@ -266,11 +295,15 @@ def contact(store, role):
     return store.one("select * from contacts where role = ?", role)
 
 
+def good_address(address):
+    return bool(re.fullmatch(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}", address)) and len(address) <= 200
+
+
 def set_contact(store, role, name, address):
     if role not in ("company", "regulator"):
         raise NotAllowed("Unknown kind of contact.")
     address = address.strip()
-    if not re.fullmatch(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}", address) or len(address) > 200:
+    if not good_address(address):
         raise NotAllowed("That does not look like one email address.")
     store.db.execute("insert into contacts values (?, ?, ?) on conflict (role) do update set name = excluded.name,"
                      " address = excluded.address", (role, " ".join(name.split())[:80] or address, address))
@@ -345,6 +378,25 @@ def resolve_unclear(store, claim_id, went, now=None):
         ("sent" if went else "draft", now if went else None, _remind(store, now) if went else None, claim["id"], claim["status"])).rowcount
     if not done:
         raise NotAllowed("This letter is not in that state.")
+
+
+def mail(store):
+    """Every letter and every answer as plain text, without the owner's name and numbers, which come after the thanks."""
+    out = {f"letter-{c['id']}": f"{c['subject']}\n{c['body'].split(END)[0]}" for c in store.all("select * from claims order by id desc")}
+    return {**{f"answer-{r['id']}": f"{r['subject']}\n{r['body'][:4000]}" for r in store.all("select * from replies order by id desc")}, **out}
+
+
+def find(store, gw, question):
+    """Letters and answers with every word asked for, then the ones Pinecone calls closest in meaning."""
+    everything, asked = mail(store), question.casefold().split()
+    exact = [i for i, text in everything.items() if all(w in text.casefold() for w in asked)]
+    if not gw.has("pinecone"):
+        return exact, [], ""
+    try:
+        services.learn(gw, everything)
+        return exact, [i for i in services.nearest(gw, question) if i in everything and i not in exact], ""
+    except gateway.Unavailable as e:
+        return exact, [], str(e)
 
 
 def receive(store, event, now=None):

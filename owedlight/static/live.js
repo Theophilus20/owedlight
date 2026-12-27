@@ -1,21 +1,43 @@
-// Watches the charger of the computer or phone this page is open on, the way phone.js does in a real house.
-// It does not look at the charger, or send anything, until the visitor presses the button that says yes.
+// The real test. It watches the charger of the device this page is open on, or its internet where a browser hides the charger.
+// It does not look at either one, or send anything, until the visitor presses the button that says yes.
 import { Lamp } from "./stage.js";
 
-const SETTLE = 1200;            // ignore a charger that flickers
+const SETTLE = 1200;            // ignore a charger or a connection that flickers
 const BEAT = 20 * 60_000;       // say "still here", so the server keeps this record
+const LOOK = 5000, LOOK_FOR = 15 * 60_000;  // ask the server if the internet is there, but not for hours on a forgotten tab
 const root = document.documentElement, $ = (id) => document.getElementById(id);
 const box = document.querySelector(".live"), words = JSON.parse(box.dataset.words), lamp = new Lamp(box);
-let battery, me = null, seq = 0, power = 1, queue = [], answers = [], settle = null, busy = false, wait = 2000, fresh = 0, said = "", timer = null, got = null, mark = 0, stopped = false;
+let way = navigator.getBattery ? "charger" : "net", view = "asking", how = "sensed", power = 1, said = "", offSeq = 0;
+let battery = null, me = null, got = null, mark = 0, begun = false, stopped = false;
+let log = [], sent = 0, told = [], toldSent = 0;   // everything since the start, so a server that restarted can be told again
+let running = null, timer = null, settle = null, wait = 2000, refused = 0, looking = null, lookUntil = 0, misses = 0, missedAt = 0, turn = 0;
 
 const clock = (ms) => new Date(ms).toLocaleTimeString(root.lang, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const long = (time) => { const s = Math.round(time), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? `${h} h ` : "") + (h || m ? `${m} min ` : "") + `${s % 60} s`; };
+const unsent = () => sent < log.length || toldSent < told.length;
 
-function now(name) {
-  for (const el of box.querySelectorAll("[data-when]")) el.hidden = el.dataset.when !== name;
+function show(name = view) {
+  view = name;
+  const flags = new Set([way, view, how, said || "ask", said ? "told" : "", ["off", "back"].includes(view) ? "happened" : "", unsent() ? "kept" : "saved"]);
+  for (const el of box.querySelectorAll("[data-when]")) el.hidden = el.dataset.when !== view;
+  for (const el of box.querySelectorAll("[data-if]")) el.hidden = !el.dataset.if.split(" ").every((flag) => flags.has(flag));
 }
 
-function add(kind, at) { seq += 1; mark = at; queue.push({ seq, kind, power, at }); return seq; }
+// A button that was just pressed has often gone. Put the reader back on the heading.
+function land() {
+  const title = [...box.querySelectorAll("h1")].find((h) => h.offsetParent);
+  if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
+}
+
+function note(text = "") { $("lost").textContent = text; $("lost").hidden = !text; }
+
+// What the server is told
+
+function add(kind, at) {
+  const seq = (log.length ? log[log.length - 1].seq : 0) + 1;
+  log.push({ seq, kind, power, at, how: how === "pressed" ? how : way }); mark = at;
+  return seq;
+}
 
 async function sign(text) {
   const bytes = Uint8Array.from(me.secret.match(/../g), (h) => parseInt(h, 16));
@@ -28,43 +50,50 @@ async function post(path, value) {
   return fetch(path, { method: "POST", body, headers: { "Content-Type": "application/json", "X-Device": me.id, "X-Sign": await sign(body) } });
 }
 
-async function flush() {
-  if (busy || stopped) return;
-  let soon = false;
-  busy = true; clearTimeout(timer);
+const flush = () => { running = running || send().finally(() => { running = null; }); return running; };
+
+async function send() {
+  clearTimeout(timer);
   try {
-    if (!me) {
-      const r = await fetch("/live/start", { method: "POST" });
+    while (!stopped && unsent()) {
+      if (!me) {
+        const r = await fetch("/live/start", { method: "POST", body: JSON.stringify({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+        if (!r.ok) throw new Error(String(r.status));
+        me = await r.json();
+      }
+      const batch = log.slice(sent, sent + 200).map(({ how: _, ...event }) => event);
+      const r = batch.length ? await post("/live/event", { sent: Date.now(), events: batch }) : await post("/live/answer", told[toldSent]);
+      if ((r.status === 403 || r.status === 400) && refused < 2) { refused += 1; r.status === 403 ? forgotten() : unreadable(); continue; }
       if (!r.ok) throw new Error(String(r.status));
-      me = await r.json();
-    }
-    while (queue.length || answers.length) {
-      const batch = queue.slice(0, 200), r = batch.length ? await post("/live/event", { sent: Date.now(), events: batch }) : await post("/live/answer", answers[0]);
-      if (r.status === 403 || r.status === 400) { again(); soon = fresh === 1; }
-      if (!r.ok) throw new Error(String(r.status));
-      fresh = 0;
-      if (batch.length) queue.splice(0, batch.length); else answers.shift();
+      refused = 0;
+      if (batch.length) sent += batch.length; else toldSent += 1;
       draw(await r.json());
     }
-    $("lost").hidden = true; wait = 2000;
+    if (stopped) return;
+    note(); wait = 2000;
   } catch {
     if (stopped) return;
-    $("lost").textContent = words.lost; $("lost").hidden = soon;
-    timer = setTimeout(flush, soon ? 0 : wait);
-    if (!soon) wait = Math.min(wait * 2, 8000);
-  } finally { busy = false; }
+    note(way === "net" && !power ? "" : words.lost); refused = 0;
+    timer = setTimeout(flush, wait); wait = Math.min(wait * 2, 8000);
+  }
+  show();
 }
 
-// The server no longer knows this visitor. Start a clean record instead of guessing.
-function again() {
-  fresh += 1; me = null; seq = 0; queue = []; answers = [];
-  box.dataset.seq = add("start", Date.now());
-  if (!power && said) answers.push({ seq, answer: said });
+// The server restarted and no longer knows this device. Tell it everything again.
+function forgotten() { me = null; sent = toldSent = 0; }
+
+// A report can only be wrong in itself if the clock of this device was changed. Start a clean record instead of guessing.
+function unreadable() {
+  me = null; log = []; told = []; sent = toldSent = 0;
+  offSeq = add("start", Date.now());
+  if (!power && said) told.push({ seq: offSeq, answer: said });
 }
+
+// What the server says back
 
 // The server's totals, and the seconds since the last thing it was told.
 function tick() {
-  if (!got || queue.length) return;
+  if (!got || unsent()) return;
   const more = Math.max(0, Date.now() - mark) / 1000;
   $("light").textContent = long(got.light + (power ? more : 0));
   $("dark").textContent = long(got.dark + (!power && said === "cut" ? more : 0));
@@ -75,61 +104,179 @@ function draw(news) {
   const [on, off] = got.events;
   if (on?.kind === "on" && off?.kind === "off") $("was").textContent = words.was.replace("#", long(on.at - off.at));
   $("log").replaceChildren(...got.events.map((e) => {
-    const row = document.createElement("tr");
-    for (const text of [clock(e.at * 1000), words[e.kind] || "", e.kind === "off" ? words[e.said || "ask"] : ""]) row.append(Object.assign(document.createElement("td"), { textContent: text }));
+    const row = document.createElement("tr"), mine = log.find((x) => x.seq === e.seq);
+    const what = e.kind === "start" ? words.start : words[(mine?.how || way) + (e.kind === "on" ? 1 : 0)];
+    for (const text of [clock(e.at * 1000), what, e.kind === "off" ? words[e.said || "ask"] : ""]) row.append(Object.assign(document.createElement("td"), { textContent: text }));
     return row;
   }));
 }
 
-function changed(at) {
-  const next = battery.charging ? 1 : 0;
-  if (next === power) return;
-  power = next;
-  const n = add(power ? "on" : "off", at);
+// What happens on this device
+
+function changed(next, at, by = "sensed") {
+  if (next === power || !begun || stopped) return;
+  power = next; how = by;
+  const seq = add(power ? "on" : "off", at);
   if (power) {
-    lamp.light(true); root.removeAttribute("data-out"); now("back");
+    lamp.light(true); root.removeAttribute("data-out"); show("back");
   } else {
-    box.dataset.seq = n; said = "";
-    $("clock").textContent = clock(at); $("why").hidden = false; $("plugback").hidden = true;
-    lamp.light(false, () => root.toggleAttribute("data-out", !power)); now("off");
+    offSeq = seq; said = "";
+    $("clock").textContent = clock(at); $("paper").hidden = true;
+    lamp.light(false, () => root.toggleAttribute("data-out", !power)); show("off");
   }
+  lookUntil = Date.now() + LOOK_FOR;
   if (box.getBoundingClientRect().top < -80) box.scrollIntoView({ block: "start" });
   flush();
 }
 
-function begin() {
-  power = 1; now("watching"); lamp.light(true); add("start", Date.now()); flush();
-  battery.addEventListener("chargingchange", () => { const at = Date.now(); clearTimeout(settle); settle = setTimeout(() => changed(at), SETTLE); });
-  setInterval(tick, 1000);
-  addEventListener("online", flush);
-  setInterval(() => { add("beat", Date.now()); flush(); }, BEAT);
+function tell(answer) { said = answer; told.push({ seq: offSeq, answer }); show(); land(); flush(); }
+
+function plug() { const at = Date.now(); clearTimeout(settle); settle = setTimeout(() => changed(battery.charging ? 1 : 0, at), SETTLE); }
+
+async function reachable() {
+  if (!navigator.onLine) return false;
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), 8000);
+  try { await fetch("/live/ping", { cache: "no-store", signal: stop.signal }); return true; }  // any answer at all means the internet is there
+  catch { return false; } finally { clearTimeout(late); }
 }
 
-for (const button of box.querySelectorAll("[data-say]")) button.addEventListener("click", () => {
-  said = button.dataset.say; answers.push({ seq: Number(box.dataset.seq), answer: said });
-  $("why").hidden = true; $("plugback").hidden = false; $("plugback").tabIndex = -1; $("plugback").focus({ preventScroll: true });
-  flush();
+// Two misses in a row are a lost connection. One answer means it is back.
+async function look() {
+  clearTimeout(looking);
+  if (stopped) return;
+  const mine = turn += 1;
+  let next = LOOK;
+  if (how !== "pressed" || power) {
+    const at = Date.now(), there = await reachable();
+    if (mine !== turn || stopped) return;  // a newer look has started
+    if (there) { misses = 0; changed(1, Date.now()); }
+    else {
+      if (!misses) missedAt = at;
+      misses += 1; next = 1500;
+      if (misses > 1) changed(0, missedAt);
+    }
+  }
+  if (!document.hidden && (Date.now() < lookUntil || !power)) looking = setTimeout(look, next);
+}
+
+function watchNet() {
+  way = "net"; how = "sensed"; misses = 0;
+  battery?.removeEventListener("chargingchange", plug); battery?.removeEventListener("chargingchange", begin); clearTimeout(settle);
+  begin();
+}
+
+function begin() {
+  const first = !begun;
+  if (first) { power = 1; add("start", Date.now()); }
+  listen(first);
+  lamp.light(true); show("watching"); flush();
+}
+
+function listen(first) {
+  begun = true; lookUntil = Date.now() + LOOK_FOR;
+  $("stopping").hidden = $("mine").hidden = false;
+  if (first) {
+    setInterval(tick, 1000);
+    addEventListener("online", flush);
+    setInterval(() => { add("beat", Date.now()); flush(); }, BEAT);
+  }
+  if (way === "charger") return battery.addEventListener("chargingchange", plug);
+  addEventListener("offline", look); addEventListener("online", look);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { lookUntil = Date.now() + LOOK_FOR; look(); } });
+  look();
+}
+
+// Changing the language or the colours loads the page again. The test carries on where it was.
+const KEEP = "owedlight.live";
+let leaving = 0;
+document.addEventListener("click", (e) => {
+  if (!begun || stopped || !e.target.closest?.('a[href^="/set?"]')) return;
+  const form = $("paper").hidden ? null : $("paper").querySelector("form");
+  try {
+    sessionStorage.setItem(KEEP, JSON.stringify({ me, got, way, how, view, power, said, offSeq, log, told, sent, toldSent, typed: form && String(new URLSearchParams(new FormData(form))) }));
+    leaving = Date.now();
+  } catch { /* the browser keeps nothing, so the test starts again */ }
 });
 
-if (!navigator.getBattery || !window.crypto?.subtle) now("cannot");
-$("agree").addEventListener("click", async () => {
-  battery = await navigator.getBattery();
+async function carryOn(old) {
+  ({ me, way, how, view, power, said, offSeq, log, told, sent, toldSent } = old);
+  mark = log[log.length - 1].at;
+  $("clock").textContent = clock(log.find((e) => e.seq === offSeq)?.at || mark);
+  lamp.light(!!power); root.toggleAttribute("data-out", !power); show();
   $("stopping").hidden = $("mine").hidden = false;
+  if (old.got) draw(old.got);
+  if (way === "charger") battery = await navigator.getBattery();
+  sent = Math.max(0, Math.min(sent, log.length - 1));  // sending the last line twice changes nothing, and brings the record back
+  listen(true);
+  if (way === "charger" && battery.charging !== !!power) plug();
+  await flush();
+  if (old.typed !== null && power && said === "cut") letter(false, new URLSearchParams(old.typed));
+}
+
+let old = null;
+try { old = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); } catch { /* nothing kept */ }
+if (!window.crypto?.subtle || !window.AbortController) view = "cannot";
+show();
+if (old?.log?.length && view === "asking") carryOn(old);
+root.classList.remove("again");
+for (const button of box.querySelectorAll(".agree")) button.addEventListener("click", async () => {
+  button.disabled = true;  // one press is enough
+  if (way === "net") { watchNet(); return land(); }
+  try { battery = await navigator.getBattery(); } catch { way = "net"; show(); return land(); }  // this browser refuses, so ask about the internet
   if (battery.charging) begin();
   else {
-    lamp.light(false); now("plugin");
+    $("stopping").hidden = false;
+    lamp.light(false); show("plugin");
     battery.addEventListener("chargingchange", begin, { once: true });
   }
-  const title = box.querySelector("[data-when]:not([hidden]) h1");
-  title.tabIndex = -1; title.focus({ preventScroll: true });
+  land();
 });
+for (const button of box.querySelectorAll(".instead")) button.addEventListener("click", () => { watchNet(); land(); });
+for (const button of box.querySelectorAll(".went")) button.addEventListener("click", () => { changed(0, Date.now(), "pressed"); tell("cut"); });
+$("returned").addEventListener("click", () => { changed(1, Date.now(), "pressed"); land(); });
+for (const button of box.querySelectorAll("[data-say]")) button.addEventListener("click", () => tell(button.dataset.say));
+
+// The letter. It opens on this page, because leaving the page deletes the record.
+
+async function letter(done, typed) {
+  const form = $("paper").querySelector("form");
+  typed = typed || new URLSearchParams(form ? new FormData(form) : "");
+  if (!done) typed.delete("done");
+  try {
+    let r;
+    for (let i = 0; i < 2; i += 1) {
+      await flush();
+      if (unsent()) throw new Error("not sent yet");
+      r = await fetch("/live/letter", { method: "POST", body: typed });
+      if (r.status !== 403) break;
+      forgotten();
+    }
+    if (r.status === 409) return note((await r.json()).error);
+    if (!r.ok) throw new Error(String(r.status));
+    const page = new DOMParser().parseFromString(await r.text(), "text/html").getElementById("paper");
+    $("paper").replaceWith(page); note();
+    page.querySelector("form").addEventListener("submit", (e) => { e.preventDefault(); e.stopPropagation(); letter(true); });
+    page.querySelector("#copy")?.addEventListener("click", copy);
+    const to = page.querySelector("[aria-invalid]") || page.querySelector("#ready h2") || page.querySelector("h2");
+    to.focus({ preventScroll: true }); (to.closest("label") || to).scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  } catch { note(words.lost); box.scrollIntoView({ block: "start" }); }
+}
+
+async function copy() {
+  const letter = $("paper").querySelector(".letter .text"), button = $("copy");
+  try { await navigator.clipboard.writeText(letter.textContent); button.textContent = words.copied; }
+  catch { getSelection().selectAllChildren(letter); }  // the browser said no, so select it for the reader to copy
+}
+$("write").addEventListener("click", () => letter(false));
+
 $("stop").addEventListener("click", async () => {
-  stopped = true; clearTimeout(timer); clearTimeout(settle);
+  stopped = true; clearTimeout(timer); clearTimeout(settle); clearTimeout(looking);
   try {
     if (!(await fetch("/live/stop", { method: "POST" })).ok) throw new Error();
-    me = null; location.reload();
-  } catch { stopped = false; $("lost").textContent = words.still; $("lost").hidden = false; }
+    location.reload();
+  } catch { stopped = false; note(words.still); flush(); if (way === "net") look(); }
 });
 // Leaving the page deletes the record too. If this message is lost, the server drops it after an hour.
-addEventListener("pagehide", () => { if (battery) navigator.sendBeacon("/live/stop"); }); // even if the first answer is still on its way
+addEventListener("pagehide", () => { if (begun && Date.now() - leaving > 5000) navigator.sendBeacon("/live/stop"); }); // even if the first answer is still on its way
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+for (const button of box.querySelectorAll(".agree")) button.disabled = false;  // until here a press would have done nothing

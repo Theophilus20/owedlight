@@ -192,3 +192,18 @@ def test_two_devices_at_different_times_do_not_confirm_each_other(store, phone):
     assert len(first) == 1  # one question at a time
     events.answer(store, first[0]["id"], "unplugged")
     assert len(record.open_questions(store)) == 1
+
+
+def test_two_phones_on_one_router_are_not_two_opinions(store, phone):
+    """Where a browser hides the charger the phone watches the Wi-Fi, and a router can stop without a power cut."""
+    other = Phone(store, "iPhone")
+    for p in (phone, other):
+        p.sense = "net"
+        p.say("start", "2026-12-20 06:00", 1)
+    phone.say("off", "2026-12-20 10:00", 0), other.say("off", "2026-12-20 10:00", 0)
+    assert len(record.open_questions(store)) == 2
+    third = Phone(store, "Laptop")  # this one sees its charger
+    third.say("start", "2026-12-20 06:00", 1), third.say("off", "2026-12-20 10:01", 0)
+    for p in (phone, other, third):
+        p.say("beat", "2026-12-20 12:00", 0)
+    assert record.tally(record.timeline(store), phone.at("2026-12-20 10:02"), phone.at("2026-12-20 12:00"))["dark"] == 118 * 60

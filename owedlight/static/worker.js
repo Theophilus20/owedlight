@@ -1,5 +1,5 @@
 // Keeps the phone page itself on the phone, so it can reload while the internet is out.
-const SHELL = "owedlight-7";
+const SHELL = "owedlight-8";
 const FILES = ["/", "/static/phone.css", "/static/phone.js", "/static/phone-words.js", "/static/icon.svg"];
 const FONTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com$/;
 self.addEventListener("install", (e) => {

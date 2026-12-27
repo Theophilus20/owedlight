@@ -68,6 +68,8 @@ def run(store, now=None, gw=None, say=print):
         step("Letters", lambda: _letters(store, now, gw))
         if gw.has("box"):
             step("Pages filed in Box", lambda: services.file_pages(gw))
+    if gw.has("pinecone"):
+        step("Letters Pinecone can search", lambda: services.learn(gw, letters.mail(store)))
     lang = store.get("lang", "") or "en"
     text = summary(store, now, lang)
     store.set("evening.text", text)

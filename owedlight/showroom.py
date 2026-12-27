@@ -14,6 +14,7 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from . import chain, evening, events, hours, letters, look, record, rules, services, web
@@ -231,7 +232,7 @@ def home(req, room):
         ("You decide", "If the company fell short, there is a letter with every date and hour. Nothing is sent until you press Send."),
     ]))
     more = "".join(f'<a href="{href}"><h3>{esc(t(a))}</h3><p>{esc(t(b))}</p><span class="button">{esc(t(c))}</span></a>' for href, a, b, c in [
-        ("/live", "Unplug your own laptop", "Owedlight can watch the charger of the laptop or Android phone you are using now, if you say yes.", "Start the real test"),
+        ("/live", "Test it on your own device", "If you say yes, it watches the charger or the internet of the device you are using now, and writes your letter.", "Start the real test"),
         ("/cheat", "Try to fake the record", "Six buttons try to fake a power cut, change the letter or send an email. You see how the code stops each one.", "Try to cheat"),
         ("/rules", "Check the rules", "Four published rules in three places, each with its source and what it cannot do.", "Read the rules")])
     return look.page(req, t("Pull the plug"), NAV, f"""
@@ -247,45 +248,106 @@ def home(req, room):
 # The visitor's own charger ---------------------------------------------------------------
 
 def live_page(req, room):
+    """Every state of the test is on the page. live.js shows one `data-when`, and the parts whose `data-if` all hold."""
     t = req.t
     say = {k: t(v) for k, v in {
-        "start": "Started watching", "off": "The charger stopped", "on": "The charger came back", "beat": "Still watching",
+        "start": "Started watching", "beat": "Still watching",
+        "charger0": "The charger stopped", "charger1": "The charger came back",
+        "net0": "The internet stopped", "net1": "The internet came back",
+        "pressed0": "You said the light went off", "pressed1": "You said the light came back",
         "cut": "Power cut", "unplugged": "Not counted", "ask": "Waiting for your answer",
         "lost": "No connection. The time is kept on this device and will be sent.",
-        "still": "Not deleted yet. Check the internet, then press Stop again."}.items()}
+        "still": "Not deleted yet. Check the internet, then press Stop again.", "copied": "Copied"}.items()}
     say["was"] = t("It was off for {time}.", time="#")
 
     def when(name, inside):
         return f'<div data-when="{name}"{"" if name == "asking" else " hidden"}>{inside}</div>'
-    sample = f'<p><a class="button main" href="/">{esc(t("Try the sample house"))}</a></p>'
-    panel = when("asking", f"""{look.title(t('Test with your own charger.'), last=True)}
-<p class="lead">{esc(t('If you say yes, this page watches whether your charger is in or out, and writes down the times. It does not ask for your name or email.'))}</p>
-<p>{esc(t('Nothing starts until you press the button. The record is deleted when you press Stop or close this page.'))}</p>
-<p><button type="button" class="main huge" id="agree">{esc(t('Yes, watch my charger'))}</button></p><noscript><p class="alarm">{esc(t('This page needs JavaScript to see the charger.'))}</p></noscript>""")
-    panel += when("watching", f"""{look.title(t('Unplug your laptop.'), last=True)}
+
+    def only(needs, inside, shown=False):
+        return f'<div data-if="{needs}"{"" if shown else " hidden"}>{inside}</div>'
+    sample = f'<a class="button" href="/">{esc(t("Try the sample house"))}</a>'
+    other = f'<button type="button" class="instead">{esc(t("Watch my internet instead"))}</button>'
+    went = f'<button type="button" class="went">{esc(t("The light just went off"))}</button>'
+    deleted = f"<p>{esc(t('Nothing starts until you press the button. The record is deleted when you press Stop or close this page.'))}</p>"
+    panel = when("asking", only("charger", f"""{look.title(t('Test with your own charger.'), last=True)}
+<p class="lead">{esc(t('If you say yes, this page watches whether your charger is in or out, and writes down the times.'))}</p>{deleted}
+<p><button type="button" class="main huge agree" disabled>{esc(t('Yes, watch my charger'))}</button></p>""", True) + only("net", f"""{look.title(t('Test with your own internet.'), last=True)}
+<p class="lead">{esc(t('This browser does not let a page see the charger. In a power cut the router goes off too, so this page can watch your internet instead. If you say yes, it writes down when it stops and when it comes back.'))}</p>{deleted}
+<p><button type="button" class="main huge agree" disabled>{esc(t('Yes, watch my internet'))}</button></p>""") + f"""<noscript><p class="alarm">{esc(t('This page needs JavaScript to see the charger.'))}</p></noscript>""")
+    panel += when("watching", only("charger", f"""{look.title(t('Unplug your device.'), last=True)}
 <p class="lead">{esc(t('Take the charger out of this laptop or Android phone. Owedlight writes down the second it happens.'))}</p>
-<p class="small">{esc(t('A desktop computer has no battery, so nothing will happen on one.'))}</p>""")
-    panel += when("cannot", f"""{look.title(t('This browser cannot see a charger.'))}
-<p class="lead">{esc(t('Open this page in Chrome or Edge on a laptop, or in Chrome on an Android phone.'))}</p>{sample}""")
+<p class="small">{esc(t('A desktop computer has no charger to take out.'))}</p><p>{other}</p>""") + only("net", f"""{look.title(t('Turn off your Wi-Fi.'), last=True)}
+<p class="lead">{esc(t('Turn off Wi-Fi on this device, or pull out the plug of the router. On a phone, use airplane mode. Owedlight writes down when the internet stops.'))}</p>
+<p>{esc(t('If your light goes and the internet stays, press this.'))}</p><p>{went}</p>"""))
+    panel += when("cannot", f"""{look.title(t('This browser is too old for this test.'))}
+<p class="lead">{esc(t('Update it, or try the sample house.'))}</p><p>{sample}</p>""")
     panel += when("plugin", f"""{look.title(t('Plug your charger in first.'))}
 <p class="lead">{esc(t('This device is running on its battery. When its charger gets power, the test starts by itself.'))}</p>
-<p>{esc(t('No power right now? Use the sample house.'))}</p>{sample}""")
-    panel += when("off", f"""<p class="clock" id="clock"></p>{look.title(t('The light is off.'))}
-<p class="lead">{esc(t('Your device signed that time. The server checked the signature and saved it.'))}</p>
-<div id="why"><h2>{esc(t('What happened?'))}</h2><div class="row"><button class="main" data-say="cut">{esc(t('The power went'))}</button>
-<button data-say="unplugged">{esc(t('I unplugged it'))}</button></div></div><p class="lead" id="plugback" hidden>{esc(t('Now plug the charger back in.'))}</p>""")
-    panel += when("back", f"""{look.title(t('The light is back.'))}<p class="lead" id="was"></p>
-<p>{esc(t('In a real house this page stays open on an old phone. After three full days it can write a letter.'))}</p>
-<p class="row"><a class="button main" href="/">{esc(t('See the letter it writes'))}</a></p>""")
+<p>{esc(t('No power right now? This page can watch your internet, or you can use the sample house.'))}</p><p class="row">{other}{sample}</p>""")
+    panel += when("off", f"""<p class="clock" id="clock"></p>{look.title(t('The light is off.'))}""" + only("off saved", f"""
+<p class="lead">{esc(t('Your device signed that time. The server checked the signature and saved it.'))}</p>""") + only("off kept", f"""
+<p class="lead">{esc(t('Your device wrote down that time. It will sign it and send it when the internet is back.'))}</p>"""))
+    panel += when("back", f"""{look.title(t('The light is back.'))}<p class="lead" id="was"></p>""")
+    panel += only("happened ask", f"""<h2>{esc(t('What happened?'))}</h2><div class="row"><button type="button" class="main" data-say="cut">{esc(t('The power went'))}</button>
+<button type="button" data-say="unplugged"><span data-if="charger">{esc(t('I unplugged it'))}</span><span data-if="net" hidden>{esc(t('Only the internet stopped'))}</span></button></div>
+<p class="small">{esc(t('This is a test. Say that the power went if you want to see the letter.'))}</p>""")
+    panel += only("off told charger", f"""<p class="lead">{esc(t('Now plug the charger back in.'))}</p>""")
+    panel += only("off told net sensed", f"""<p class="lead">{esc(t('Now turn the internet back on.'))}</p>""")
+    panel += only("off told net pressed", f"""<p class="lead">{esc(t('Press this when the light is back.'))}</p><p><button type="button" class="main" id="returned">{esc(t('The light is back'))}</button></p>""")
+    panel += only("back cut", f"""<p>{esc(t('Owedlight can now write a letter to your electricity company, with the times from your record.'))}</p>
+<p><button type="button" class="main huge" id="write">{esc(t('Write the letter'))}</button></p>""")
+    panel += only("back unplugged", f"""<p>{esc(t('You said it was not a power cut, so it is not counted and there is no letter. To see the letter, do it again and say that the power went.'))}</p>""")
+    panel += only("back net", f"<p>{went}</p>")
     heads = "".join(f"<th scope=col>{esc(t(x))}</th>" for x in ("Time", "What happened", "Counted as"))
     return look.page(req, t("Real test"), NAV, f"""
 <section class="stage live" data-words="{esc(json.dumps(say))}"><div class="panel" aria-live="polite">{look.pick(req, CHOICE, "/live")}{panel}<p class="alarm" id="lost" role="status" hidden>{esc(say['lost'])}</p>
 <p id="stopping" hidden><button type="button" class="quiet" id="stop">{esc(t('Stop and delete the record'))}</button></p></div>
 {look.bulb(True)}</section>
+<div id="paper" hidden></div>
 <section class="wide-page" id="mine" hidden><div class="sheet"><h2 class="big">{esc(t('Your record'))}</h2>
 <p>{esc(t('These lines come back from the server after it has checked them. Only you can see them. They are kept in memory and dropped after you leave.'))}</p>
 <div class="wide"><table class="plain"><thead><tr>{heads}</tr></thead><tbody id="log"></tbody></table></div>
-<dl class="tally"><div><dt>{esc(t('Light'))}</dt><dd id="light">0 s</dd></div><div><dt>{esc(t('Power cut'))}</dt><dd id="dark">0 s</dd></div></dl></div></section>""")
+<dl class="tally"><div><dt>{esc(t('Light'))}</dt><dd id="light">0 s</dd></div><div><dt>{esc(t('Power cut'))}</dt><dd id="dark">0 s</dd></div></dl></div></section>""", scripts=("live.js", "stage.js"))
+
+
+def live_letter(req, store, form):
+    """The letter about the visitor's own record, and a form for what the record cannot know. Nothing typed here is kept."""
+    t, typed = req.t, {k: " ".join(form.get(k, "").split())[:200 if k == "email" else 100] for k in ("name", "account", "meter", "line", "email")}
+    made = letters.times_letter(store, typed["name"], typed["account"], typed["meter"], typed["line"])
+    if made is None:
+        return web.as_json({"error": t("There is no power cut in your record yet.")}, 409)
+    subject, body = made
+    wrong = {}
+    if form.get("done"):
+        if not typed["name"]:
+            wrong["name"] = "Type your name."
+        if not typed["account"] and not typed["meter"]:
+            wrong["account"] = "Type one of these two numbers."
+        if typed["email"] and not letters.good_address(typed["email"]):
+            wrong["email"] = "That does not look like one email address."
+
+    def box(name, says, hint="", optional=False, more=""):
+        tag = f' <em class="opt">{esc(t("optional"))}</em>' if optional else ""
+        bad = f'<small class="wrong">{esc(t(wrong[name]))}</small>' if name in wrong else ""
+        return (f'<label>{esc(t(says))}{tag}<input name="{name}" value="{esc(typed[name])}" maxlength="{200 if name == "email" else 100}"'
+                f'{" aria-invalid=true" if name in wrong else ""}{more}>{bad}{f"<small>{esc(t(hint))}</small>" if hint else ""}</label>')
+    ready = bool(form.get("done")) and not wrong
+    long = len(body) > 1200  # some email apps cut off a longer link
+    mail = f"mailto:{quote(typed['email'], safe='@')}?subject={quote(subject)}&body={quote(body.replace(chr(10), chr(13) + chr(10)))}"
+    done = f"""<div class="ask" id="ready"><h2 tabindex="-1">{esc(t('The letter is ready.'))}</h2><p>{esc(t('Read it, then send it from your own email. This page cannot send email.'))}</p>
+<div class="row">{'' if long else f'<a class="button main" href="{esc(mail)}">{esc(t("Open it in my email"))}</a>'}<button type="button" id="copy"{' class="main"' if long else ''}>{esc(t('Copy the letter'))}</button></div>
+<p class="small">{esc(t('If this was only a test, do not send it.'))}</p></div>""" if ready else ""
+    return web.Reply(f"""<section class="split letterside" id="paper"><div><h2 class="big" tabindex="-1">{esc(t('Your letter'))}</h2>
+<p class="lead">{esc(t('The times in it come from your record. Fill in the rest.'))}</p>{done}
+<form method="post" action="/live/letter" novalidate><input type="hidden" name="done" value="1">
+{box("name", "Your name", more=' autocomplete="name"')}
+<div class="pair">{box("account", "Account number", more=' autocomplete="off"')}{box("meter", "Meter number", more=' autocomplete="off"')}</div>
+<p class="small">{esc(t('The company finds you by one of these two numbers.'))}</p>
+{box("email", "Complaints email", "Copy it from your bill. You can also type it in your email app.", True, ' type="email" autocomplete="off"')}
+{box("line", "Name of your line", "Also called the feeder. Leave it empty if you do not know it.", True, ' autocomplete="off"')}
+<button class="main">{esc(t('Put them in the letter'))}</button></form>
+<p class="small">{esc(t('What you type is only used to write this letter. It is not saved.'))}</p></div>
+{look.letter_view(req, {"subject": subject, "body": body, "record": ""}, typed["email"] if "email" not in wrong else "")}</section>""")
 
 
 def live_record(store):
@@ -299,6 +361,16 @@ def live_record(store):
             "light": sums["light"], "dark": sums["dark"]}
 
 
+def their_zone(body):
+    """The visitor's own time zone, for the times in the letter."""
+    try:
+        name = json.loads(body)["tz"]
+        ZoneInfo(name)
+        return name
+    except (ValueError, KeyError, TypeError, RecursionError, OSError):  # an unknown zone is a KeyError
+        return TZ
+
+
 def live(req, room):
     """The same signed messages a phone sends in a real house, kept in this visitor's own store."""
     if req.path == "/live/stop":
@@ -306,12 +378,15 @@ def live(req, room):
         return web.Reply("", 204)
     if req.path == "/live/start":
         room.live = Store(":memory:")
+        room.live.set("tz", their_zone(req.body))
         device = events.pair(room.live, events.new_code(room.live, "Your charger"))
         return web.as_json({"id": device["id"], "secret": device["secret"]})
     try:
         if room.live is None or room.live.one("select (select count(*) from events) + (select count(*) from answers)")[0] > LIVE_EVENTS:
             raise events.Refused("This device is not paired.")
         device, sign = req.headers.get("X-Device") or "", req.headers.get("X-Sign") or ""
+        if req.path == "/live/letter":
+            return live_letter(req, room.live, req.form())
         if req.path == "/live/event":
             events.accept(room.live, device, req.body, sign)
         elif req.path == "/live/answer":
@@ -448,13 +523,17 @@ def about(req, nav=NAV, note=""):
            ("A record that has to last for months", "The files on its disk are kept while it sleeps."),
            ("A count at 9 pm in your time zone", "An automation starts the count, then lets it sleep again."),
            ("A public address for the phone and a private page for you", "Each service has its own address, and only one is open."),
-           ("Keys for email and files", "Connectors keep them outside the Sprite. This project has no place to type a key.")]
+           ("Keys for email and files", "Fly.io keeps them in its connectors. Owedlight never sees them.")]
     rows = "".join(f"<tr><th scope=row>{esc(t(a))}</th><td>{esc(t(b))}</td></tr>" for a, b in why)
+    helpers = "".join(f"<tr><th scope=row>{name}</th><td>{esc(t(what))}</td></tr>" for name, what in (
+        ("AgentMail", "Sends your letters. Without it no letter can go."), ("Box", "Keeps a second copy of each finished day."),
+        ("Deepgram", "Reads the 9 pm count aloud."), ("Pinecone", "Finds an old letter or answer by what it means, in any of the five languages."),
+        ("OpenRouter", "Puts the letter in plainer words. A version that changes a number is thrown away.")))
     limits = "".join(f"<li>{esc(t(x))}</li>" for x in [
         "The phone only knows whether its charger has power. If someone unplugs it, you have to say so.",
         "In Nigeria, compensation is worked out for a whole line from the company's figures. Your record can back up a complaint, but it does not set the amount.",
         "A socket on an inverter or generator still has power during a cut, so the phone would miss the cut. Use a socket that goes off.",
-        "It works in Chrome on Android, or on a laptop. iPhones do not let a web page see the charger."])
+        "iPhones, Safari and Firefox do not let a page see the charger. There it watches the home internet, which stops when the router loses power."])
     lines = "".join(f"<figure>{hours.field(total, dark, cols)}<figcaption><strong>{dark} / {total}</strong>{esc(name)}</figcaption></figure>"
                     for name, dark, total, cols in (("Eko", 46, 247, 19), ("Ikeja Electric", 52, 165, 15)))
     return look.page(req, t("About"), nav, f"""<section class="split"><div>{look.title(t('Why count the hours at home?'))}
@@ -465,18 +544,21 @@ def about(req, nav=NAV, note=""):
 <p>{esc(t('Owedlight counts the hours inside your own house.'))}</p></div>
 <div class="fields"><p>{esc(t('Each square is one power line. The dark ones missed the standard.'))}</p>{lines}</div></section>
 <section class="wide-page two"><div class="sheet"><h2 class="big">{esc(t('What it cannot do'))}</h2><ul class="limits">{limits}</ul></div>
-<div class="sheet dusk"><h2 class="big">{esc(t('Why it runs on a Sprite'))}</h2><table class="plain">{rows}</table></div></section>""", note=note)
+<div class="sheet dusk"><h2 class="big">{esc(t('Why it runs on a Sprite'))}</h2><table class="plain">{rows}</table></div>
+<div class="sheet all"><h2 class="big">{esc(t('Services it can use'))}</h2><p>{esc(t('Owedlight can connect to these five services. Only AgentMail is required. The sample house never sends a letter to anyone.'))}</p><table class="plain">{helpers}</table></div></section>""", note=note)
 
 
 def make():
     rooms, looking = Rooms(), Room()  # everyone who has not pressed anything yet sees the same untouched house
     gets = {"/": home, "/live": live_page, "/rules": rules_page, "/cheat": cheat_page, "/letter": letter_page}
-    posts = ("/pull", "/tell", "/back", "/again", "/approve", "/cheat", "/live/start", "/live/stop", "/live/event", "/live/answer")
+    posts = ("/pull", "/tell", "/back", "/again", "/approve", "/cheat", "/live/start", "/live/stop", "/live/event", "/live/answer", "/live/letter")
 
     def app(req):
         if req.method in ("GET", "HEAD"):
             if req.path == "/about":
                 return about(req)
+            if req.path == "/live/ping":  # lets the test see that the internet is still there
+                return web.Reply("", 204)
             if req.path not in gets:
                 return look.lost(req, NAV)
             room = rooms.find(req) or looking

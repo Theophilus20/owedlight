@@ -10,6 +10,13 @@ const BEAT_MINUTE = 58;    // check in just before each hour, so the 9 pm tally 
 
 const FONTS = "https://fonts.googleapis.com/css2?family=Unbounded:wght@200..900&family=Onest:wght@400..800&display=swap";
 
+// iPhones and Firefox hide the charger. A router dies with the light, so there the Wi-Fi is watched instead.
+// It looks like a battery to the rest of this page: `charging` says whether the thing being watched has power.
+const wifi = new EventTarget();
+Object.defineProperty(wifi, "charging", { get: () => navigator.onLine });
+for (const kind of ["online", "offline"]) addEventListener(kind, () => wifi.dispatchEvent(new Event("chargingchange")));
+let net = !navigator.getBattery;
+
 const $ = (id) => document.getElementById(id);
 const KEY = "owedlight";
 const fresh = () => ({ seq: 0, queue: [], answers: [], watching: false, lastTick: 0, power: null, since: 0, lastBeat: "", lastSent: 0, ask: null });
@@ -17,6 +24,7 @@ const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) || "{}");
 let me = Object.assign(fresh(), kept());
 let battery = null, lock = null, busy = false, refused = false, retryAt = 0, wait = 10_000, touched = Date.now(), settle = null, clips = {}, other = false;
 
+const level = () => (battery && !net ? Math.round(battery.level * 100) : undefined);
 const save = () => { if (!other) localStorage.setItem(KEY, JSON.stringify(me)); };
 const lang = () => (WORDS[me.lang] ? me.lang : (navigator.languages || [navigator.language]).map((l) => l.toLowerCase().split("-")[0]).find((l) => WORDS[l]) || "en");
 const t = (key, v = {}) => WORDS[lang()][key].replace(/\{(\w+)\}/g, (_, k) => v[k]);
@@ -26,7 +34,7 @@ function problem(key) { $("problem").hidden = !key; $("problem").textContent = k
 
 function show() {
   document.documentElement.lang = lang();
-  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t(el.dataset.t); });
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = t((net && el.dataset.net) || el.dataset.t); });
   $("lang").value = lang();
   document.body.dataset.power = me.id && me.watching ? (me.power ? "on" : "off") : me.id ? "ready" : "pair";
   $("pair").hidden = Boolean(me.id);
@@ -39,13 +47,14 @@ function show() {
   $("sent").textContent = me.lastSent ? clock(me.lastSent) : t("never");
   $("waiting").textContent = me.queue.length + me.answers.length;
   $("screen").textContent = t(lock ? "stays" : "sleeps");
-  $("battery").textContent = battery ? Math.round(battery.level * 100) + "%" : "";
+  $("battery").textContent = level() === undefined ? "" : level() + "%";
+  $("battery").parentNode.hidden = net;
   $("ask").hidden = !me.ask;
   if (me.ask) {
     const kind = me.ask.power ? "On" : "Off";
     $("askText").textContent = t("ask" + kind, { t: clock(me.ask.at) });
     $("yes").textContent = t("yes" + kind);
-    $("no").textContent = t("no" + kind);
+    $("no").textContent = t(net && !me.ask.power ? "noNet" : "no" + kind);
   }
   $("nightClock").textContent = clock(Date.now());
   $("nightState").textContent = t(me.power ? "on" : "off");
@@ -53,7 +62,7 @@ function show() {
 
 function add(kind, at, more = {}) {
   me.seq += 1;
-  me.queue.push({ seq: me.seq, kind, power: me.power, at, level: battery ? Math.round(battery.level * 100) : undefined, ...more });
+  me.queue.push({ seq: me.seq, kind, power: me.power, at, level: level(), ...more });
 }
 
 // True if the page was asleep. The missing stretch is reported as a gap, never guessed.
@@ -141,7 +150,7 @@ async function flush() {
   try {
     while (me.queue.length) {
       const batch = me.queue.slice(0, size);
-      const r = await post("/event", { sent: Date.now(), events: batch });
+      const r = await post("/event", { sent: Date.now(), events: batch, sense: net ? "net" : undefined });
       refused = r.status === 403;
       if (refused) { problem("notPaired"); throw new Error("refused"); }
       if (r.status === 400) { // one of them is wrong in itself. Find it and leave it out, so the rest can go
@@ -219,9 +228,9 @@ async function alone() {
 }
 
 async function watch(first) {
-  if (!navigator.getBattery) return problem(window.isSecureContext ? "noBattery" : "insecure");
+  if (!window.isSecureContext) return problem("insecure");
   await alone();
-  battery = await navigator.getBattery();
+  try { battery = net ? wifi : await navigator.getBattery(); } catch { net = true; battery = wifi; }
   const now = Date.now();
   me.watching = true;
   if (first || me.power === null) {

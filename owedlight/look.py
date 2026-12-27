@@ -5,7 +5,7 @@ import unicodedata
 from datetime import timedelta
 
 from . import chain, hours, letters, record, rules, words
-from .web import Reply, esc
+from .web import Reply, esc, file
 
 FONTS = "https://fonts.googleapis.com/css2?family=Unbounded:wght@200..900&family=Onest:wght@400..800&display=swap"
 BULB = ("M32 2C17.6 2 6 13.4 6 27.6c0 8.2 3.9 14 8.6 18.7 2.6 2.6 4.2 5 4.8 7.7h25.2c.6-2.7 2.2-5.1 4.8-7.7C54.1 41.6 58 35.8 "
@@ -40,7 +40,7 @@ def foot(req, nav):
 <div><h2>{esc(t("News reports we used"))}</h2><ul>{proof}</ul></div></footer>"""
 
 
-def page(req, title, nav, body, status=200, note="", out=False, ground="sea"):
+def page(req, title, nav, body, status=200, note="", out=False, ground="sea", scripts=()):
     t, here = req.t, req.path
     links = "".join(
         f'<a href="{href}"{" aria-current=page" if here == href or (href != "/" and here.startswith(href + "/")) else ""}>{esc(t(name))}</a>'
@@ -63,8 +63,8 @@ def page(req, title, nav, body, status=200, note="", out=False, ground="sea"):
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="{esc(FONTS)}">
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/first.js"></script><script src="/static/app.js" type="module"></script></head>
+<link rel="stylesheet" href="{file('app.css')}">
+<script src="{file('first.js')}"></script><script src="{file('app.js')}" type="module"></script>{"".join(f'<link rel="modulepreload" href="{file(name)}">' for name in scripts)}</head>
 <body><a class="skip" href="#main">{esc(t('Skip to the page'))}</a>
 <header class="top"><a class="name" href="/">{MARK}<span>Owedlight</span></a>
 <input type="checkbox" id="menu" aria-label="{esc(t('Pages'))}"><label class="burger" for="menu" aria-hidden="true"><i></i><i></i></label>
@@ -200,13 +200,13 @@ def rule_card(req, rule, found, tz):
 def letter_view(req, claim, to, stamp=""):
     """The letter exactly as it will be sent."""
     t = req.t
-    rows = [r.split(",") for r in claim["record"].strip().splitlines()]
+    rows = [r.split(",") for r in claim["record"].strip().splitlines()] or [[]]
     names = [t(n) for n in ("Day", "Light", "Dark", "Not confirmed", "Not watched", "Cuts")]
     table = "<tr>" + "".join(f"<th scope=col>{esc(n)}</th>" for n in names) + "</tr>" + "".join(
         "<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>" for r in rows[1:])
     return f"""<div class="letter"><dl><dt>{esc(t('To'))}</dt><dd>{esc(to or t('No address yet'))}</dd>
 <dt>{esc(t('Subject'))}</dt><dd>{esc(claim['subject'])}</dd></dl><div class="signed"><div class="text" lang="en">{esc(claim['body'])}</div>{f'<p class="seal">{esc(stamp)}</p>' if stamp else ''}</div>
-<details><summary>{esc(t('Attached table'))}</summary><div class="wide"><table>{table}</table></div></details></div>"""
+{f'<details><summary>{esc(t("Attached table"))}</summary><div class="wide"><table>{table}</table></div></details>' if claim["record"] else ''}</div>"""
 
 
 def tally_lines(req, sums):

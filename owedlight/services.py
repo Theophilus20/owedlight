@@ -1,5 +1,5 @@
-"""The four services: Box keeps copies, AgentMail carries letters, Deepgram speaks,
-and OpenRouter words a letter from facts it is given."""
+"""The five services: Box keeps copies, AgentMail carries letters, Deepgram speaks,
+OpenRouter words a letter from facts it is given, and Pinecone finds an old letter by what it means."""
 
 import base64
 import binascii
@@ -141,6 +141,50 @@ def speak(gw, text, lang="en"):
     if status != 200 or len(raw) < 500:
         raise Unavailable(f"Deepgram answered {status}.")
     return raw
+
+
+# Pinecone ----------------------------------------------------------------------------
+
+INDEX, MODEL, SIZE = "owedlight-letters", "multilingual-e5-large", 1024  # this model reads all five languages of the pages
+
+
+def _numbers(gw, texts, kind):
+    status, raw, _ = gw.call("pinecone", "POST", "embed", {
+        "model": MODEL, "parameters": {"input_type": kind, "truncate": "END"}, "inputs": [{"text": x} for x in texts]})
+    rows = [d.get("values") for d in _json(raw).get("data") or [] if isinstance(d, dict)]
+    if status != 200 or len(rows) != len(texts) or not all(isinstance(r, list) and len(r) == SIZE for r in rows):
+        raise Unavailable(f"Pinecone answered {status}.")
+    return rows
+
+
+def learn(gw, letters, limit=40):
+    """Give Pinecone the meaning of every letter it does not have yet, as numbers. The text itself is not stored there."""
+    known = gw.store.get_json("pinecone.known", {})
+    new = [(i, text) for i, text in letters.items() if known.get(i) != hashlib.sha1(text.encode()).hexdigest()][:limit]
+    if not new:
+        return 0
+    if not gw.store.get("pinecone.ready", ""):
+        status, _, _ = gw.call("pinecone", "POST", "indexes", {
+            "name": INDEX, "dimension": SIZE, "metric": "cosine", "spec": {"serverless": {"cloud": "aws", "region": "us-east-1"}}})
+        if status not in (200, 201, 409):  # 409: made earlier
+            raise Unavailable(f"Pinecone answered {status} when asked for an index.")
+        gw.store.set("pinecone.ready", "1")
+    rows = _numbers(gw, [text for _, text in new], "passage")
+    status, _, _ = gw.call("pinecone", "POST", f"indexes/{INDEX}/vectors/upsert",
+                           {"vectors": [{"id": i, "values": v} for (i, _), v in zip(new, rows)]})
+    if status != 200:  # a new index needs a minute before it takes anything
+        raise Unavailable(f"Pinecone answered {status} when saving.")
+    gw.store.set("pinecone.known", json.dumps({**known, **{i: hashlib.sha1(text.encode()).hexdigest() for i, text in new}}))
+    return len(new)
+
+
+def nearest(gw, question, many=5):
+    """The letters closest in meaning to a question, best first."""
+    status, raw, _ = gw.call("pinecone", "POST", f"indexes/{INDEX}/query",
+                             {"vector": _numbers(gw, [question], "query")[0], "topK": many, "includeMetadata": False})
+    if status != 200:
+        raise Unavailable(f"Pinecone answered {status}.")
+    return [str(m["id"]) for m in _json(raw).get("matches") or [] if isinstance(m, dict) and m.get("id")]
 
 
 # OpenRouter --------------------------------------------------------------------------

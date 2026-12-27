@@ -67,8 +67,8 @@ def load(store):
     return {d: device_segments(evs) for d, evs in devices.items()}, answers
 
 
-def _agreed(segments, answers):
-    """Events where a second device lost power at the same moment."""
+def _agreed(segments, answers, net=()):
+    """Events where a second device lost power at the same moment. Two that only watch the Wi-Fi saw one router, so they do not count."""
     began = {}
     for d, segs in segments.items():
         for a, _, power, origin in segs:
@@ -80,15 +80,15 @@ def _agreed(segments, answers):
         for b, other, second in runs[i + 1:]:
             if b - a > TOGETHER:
                 break
-            if other != d:
+            if other != d and not (d in net and other in net):
                 out |= {origin, second}
     return out
 
 
-def house(segments, answers):
+def house(segments, answers, net=()):
     """Join the devices into one list of (start, end, state, reason, opening event)."""
     edges = sorted({t for segs in segments.values() for s in segs for t in s[:2]})
-    agreed = _agreed(segments, answers)
+    agreed = _agreed(segments, answers, net)
     spots = {d: 0 for d in segments}
     out = []
     for a, b in zip(edges, edges[1:]):
@@ -123,7 +123,7 @@ def house(segments, answers):
 
 def timeline(store):
     segments, answers = load(store)
-    return house(segments, answers)
+    return house(segments, answers, {r["key"][4:] for r in store.all("select key from settings where key like 'net.%'")})
 
 
 def covered_until(store):

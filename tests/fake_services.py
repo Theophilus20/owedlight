@@ -1,4 +1,4 @@
-"""A stand-in for the Sprites gateway and the four services behind it.
+"""A stand-in for the Sprites gateway and the five services behind it.
 
 It checks the same things the real ones are known to check, so a wrong path, a wrong
 order of parts or an Authorization header sent by mistake fails here first.
@@ -12,8 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Fake:
-    def __init__(self, only=("box", "agentmail", "deepgram", "openrouter")):
-        self.files, self.mail, self.spoken, self.calls = {}, [], [], []
+    def __init__(self, only=("box", "agentmail", "deepgram", "openrouter", "pinecone")):
+        self.files, self.mail, self.spoken, self.calls, self.meanings = {}, [], [], [], None
         self.reply = lambda letter: letter
         self.mail_status = 200
         self.only = only
@@ -82,11 +82,34 @@ class Fake:
                 self.out(404, {})
 
             def deepgram(self, path, raw):
-                if path == "v1/projects":
-                    return self.out(200, {"projects": []})
                 if path.startswith("v1/speak?model=aura-2-"):
                     fake.spoken.append(json.loads(raw)["text"])
                     return self.out(200, b"ID3" + b"\0" * 900, "audio/mpeg")
+                self.out(403, {"error": "this connector only forwards listen and speak"})
+
+            def pinecone(self, path, raw):
+                body = json.loads(raw) if raw else {}
+                if (self.command, path) == ("GET", "indexes"):
+                    return self.out(200, {"indexes": []})
+                if (self.command, path) == ("POST", "indexes"):
+                    assert body["dimension"] == 1024 and body["spec"]["serverless"]["region"]
+                    if fake.meanings is not None:
+                        return self.out(409, {})
+                    fake.meanings = {}
+                    return self.out(201, {})
+                if path == "embed":
+                    assert body["parameters"]["input_type"] in ("passage", "query")
+                    fake.embedded = [x["text"] for x in body["inputs"]]
+                    # Money in any language points one way, everything else the other
+                    return self.out(200, {"data": [{"values": [1.0 if any(w in x.lower() for w in ("naira", "fidia")) else 0.0]
+                                                    + [0.1] * 1023} for x in fake.embedded]})
+                if path == "indexes/owedlight-letters/vectors/upsert":
+                    fake.meanings.update({v["id"]: v["values"][0] for v in body["vectors"]})
+                    assert all(set(v) == {"id", "values"} for v in body["vectors"]), "the text itself must stay at home"
+                    return self.out(200, {"upsertedCount": len(body["vectors"])})
+                if path == "indexes/owedlight-letters/query":
+                    best = sorted(fake.meanings, key=lambda i: abs(fake.meanings[i] - body["vector"][0]))[:body["topK"]]
+                    return self.out(200, {"matches": [{"id": i, "score": 0.8} for i in best]})
                 self.out(404, {})
 
             def openrouter(self, path, raw):

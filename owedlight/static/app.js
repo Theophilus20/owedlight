@@ -83,4 +83,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 if (document.querySelector(".stage[data-stage]")) import("./stage.js");
-if (document.querySelector(".live")) import("./live.js");
+if (document.querySelector(".live")) import("./live.js").catch(() => { // too old to read it, so say so
+  document.documentElement.classList.remove("again");
+  document.querySelectorAll(".live [data-when]").forEach((el) => { el.hidden = el.dataset.when !== "cannot"; });
+});

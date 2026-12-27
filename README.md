@@ -11,7 +11,7 @@ At 9 pm every day it adds up the hours. If the electricity company gave less tha
 Open https://owedlight-showroom-cams3.sprites.app/
 
 - **Sample house** is a house in Lagos with made-up days. Pull the plug, say why the light went, bring it back after 9 hours and read the letter.
-- **Real test** uses your own device. It asks first, and Stop deletes what it wrote down. Open it in Chrome or Edge on a laptop, or in Chrome on an Android phone, and take the charger out. Your device signs the time, the server checks the signature, and the line appears in your record.
+- **Real test** uses your own device. It asks first, and Stop deletes what it wrote down. In Chrome, Edge or Opera it watches the charger: take it out. Firefox, Safari and iPhones do not let a page see the charger, so there it watches the internet, which stops when the router loses power: turn off Wi-Fi. There is also a button to say the light went off. Your device signs the time, the server checks the signature, and the line appears in your record. When the light is back, press **Write the letter**, type your name and your account or meter number, and open the letter in your own email or copy it.
 - **Try to cheat** has six buttons that try to fake a power cut, change the letter or send an email. The code answers each one.
 
 No account is needed.
@@ -30,10 +30,10 @@ It also knows two rules in Great Britain and one in New York.
 | A record that lasts for months | The files on the Sprite's disk are kept while it sleeps |
 | A count at 9 pm local time | An automation with a time zone, which lets the Sprite sleep again afterwards |
 | A public address for the phone and a private page for the owner | Two services on one Sprite. Only `door` is public |
-| Email, files, speech and wording without keys in the code | Connectors for AgentMail, Box, Deepgram and OpenRouter |
+| Email, files, speech, search and wording without keys in the code | Connectors for AgentMail, Box, Deepgram, Pinecone and OpenRouter |
 | A page anyone can try | A second Sprite with no connectors |
 
-There are two Sprites. `owedlight-home` is yours. `owedlight-showroom` gives each visitor a sample home and a charger record of their own, both in memory, and has no way to send anything.
+There are two Sprites. `owedlight-home` is yours. `owedlight-showroom` gives each visitor a sample home and a test record of their own, both in memory, and has no way to send anything.
 
 ```
 phone or laptop ── signed message ──> door (public)  ──┐
@@ -44,7 +44,7 @@ you ───────────── Fly.io sign-in ──> pages (privat
 
 ## What it will not do
 
-- It does not guess. When the phone stops charging, it asks you whether the power went or someone unplugged it. An hour nobody can confirm is counted as light.
+- It does not guess. When the phone stops charging, it asks you whether the power went or someone unplugged it. Two phones that lose their charger within three minutes agree without a question. Two that only watch the Wi-Fi do not, because one router can stop both. An hour nobody can confirm is counted as light.
 - AI does not decide anything. The rules are ordinary code in `owedlight/rules`, each with its source and the date it was checked. A language model may reword a letter, without seeing your name or customer number. If it changes, adds or moves one number, its version is thrown away.
 - It does not send anything by itself. You approve one exact letter to one exact address. If a character changes afterwards, it is not sent. If the connection breaks while sending, it asks you to look instead of sending twice.
 - It does not follow instructions in emails. Replies are saved for you to read.
@@ -59,7 +59,7 @@ Each language is one file in `owedlight/words`. A test fails if a sentence is mi
 ## Limits
 
 - The phone only knows whether its charger has power. Use a socket that goes off in a power cut, not one on an inverter or generator.
-- The phone page needs Chrome on Android and has to stay open. iPhones do not let a web page see the charger. A Windows, Mac or Linux laptop works with `laptop/watch.py`.
+- The phone page has to stay open. On an iPhone or in Firefox it watches the Wi-Fi, so the router must be on a socket that goes off in a power cut and mobile data must be off. A Windows, Mac or Linux laptop works with `laptop/watch.py`.
 - In Nigeria, compensation is worked out for a whole line from the company's figures. This record can back up a complaint, but it does not set the amount.
 
 ## Run it on your computer
@@ -79,7 +79,7 @@ pip install pytest
 python -m pytest
 ```
 
-There are 176 of them. They run against stand-ins for the four services in `tests/fake_services.py`.
+There are 185 of them. They run against stand-ins for the five services in `tests/fake_services.py`.
 
 ## Put it on Fly.io
 
@@ -92,7 +92,9 @@ Install [flyctl](https://fly.io/docs/flyctl/install/) and run `fly auth login`. 
 
 Each run creates one Sprite, starts it, sets a monthly spending limit of $2 and prints its address. `-Update` sends new code later.
 
-Then, in the Sprites dashboard, add connectors for Box, AgentMail, Deepgram and OpenRouter and allow only `owedlight-home` to use them. All four are optional. Without Box there is no second copy, without Deepgram the browser reads the count aloud, and without OpenRouter the plain letter is used. Without AgentMail nothing can be sent.
+Then add the connectors in the Fly.io dashboard, under Sprites and then Connectors: AgentMail, Box, Deepgram, Pinecone and OpenRouter. Allow only `owedlight-home` to use them. Owedlight finds each one by itself, and `python -m owedlight doctor` on the Sprite says which ones work. All five are optional. Without AgentMail nothing can be sent, without Box there is no second copy, without Deepgram the browser reads the count aloud, without Pinecone the search on the Letters page only finds exact words, and without OpenRouter the plain letter is used.
+
+Pinecone gets the text of your letters and the answers, without your name and numbers, and keeps only the meaning of each one as a list of numbers. That is how a word in Swahili finds a letter in English.
 
 The company finds a customer by number, so no letter can be sent until Settings has your name and an account or meter number.
 
@@ -111,8 +113,8 @@ To receive replies, make a webhook in AgentMail for `message.received` that poin
 | `owedlight/letters.py` | Writing, checking, approving and sending |
 | `owedlight/evening.py` | The 9 pm count |
 | `owedlight/hours.py` | Draws a day as 24 squares |
-| `owedlight/static/live.js` | Watches a visitor's own charger on the public page |
-| `owedlight/static/phone.js` | Watches the charger in a real house |
+| `owedlight/static/live.js` | Watches a visitor's own charger or internet on the public page |
+| `owedlight/static/phone.js` | Watches the charger or the Wi-Fi in a real house |
 | `owedlight/words/` | The languages |
 | `owedlight/home.py`, `door.py`, `showroom.py` | The three sites |
 | `laptop/watch.py` | The laptop sensor |

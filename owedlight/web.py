@@ -78,7 +78,22 @@ def back_to(path):
     return path if re.fullmatch(r"/[a-z0-9/-]*", path or "") and not (path or "").startswith("//") else "/"
 
 
+# One name for this exact set of files. A page asks for them under it, so a browser can keep them until one changes.
+BUILD = hashlib.sha256(b"".join(f.name.encode() + f.read_bytes() for f in sorted(STATIC.iterdir()) if f.is_file())).hexdigest()[:12]
+
+
+def file(name):
+    return f"/static/{BUILD}/{name}"
+
+
 def static(name, req=None):
+    build, _, rest = name.rpartition("/")
+    if build == BUILD:
+        reply = static(rest)
+        reply.headers = {"Cache-Control": "public, max-age=31536000, immutable"} if reply.status == 200 else reply.headers
+        return reply
+    if re.fullmatch("[0-9a-f]{12}", build):  # a page from before the last update
+        name = rest
     file = (STATIC / name).resolve()
     if file.parent != STATIC.resolve() or not file.is_file():
         return Reply("Not found", 404, "text/plain")

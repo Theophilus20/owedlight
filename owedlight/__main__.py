@@ -4,7 +4,7 @@ import argparse
 import sys
 from zoneinfo import ZoneInfo
 
-from . import door, evening, showroom, web
+from . import door, evening, services, showroom, web
 from .gateway import WANTED, Gateway, Unavailable
 from .store import Store, data_dir
 
@@ -24,7 +24,7 @@ def doctor(store):
             print(f"{name}: not switched on for this Sprite")
             continue
         try:
-            gw.prefix(name)
+            services.speak(gw, "Ready.") if name == "deepgram" else gw.prefix(name)
             print(f"{name}: working")
         except Unavailable as e:
             print(f"{name}: {e}")

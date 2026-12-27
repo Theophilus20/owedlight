@@ -12,14 +12,15 @@ import urllib.request
 import uuid
 
 LIST = "http://sprite.internal/v1/gateway/list"
-WANTED = ("box", "agentmail", "deepgram", "openrouter")
+WANTED = ("box", "agentmail", "deepgram", "openrouter", "pinecone")
 # Where each service keeps its API, and a harmless request that proves the path is right.
 PROBES = {
     "agentmail": (["v0/", ""], "inboxes?limit=1"),
     "openrouter": (["api/v1/", "v1/", ""], "models"),
-    "deepgram": (["v1/", ""], "projects"),
+    "pinecone": (["", "v1/"], "indexes"),
     "box": (["2.0/"], "folders/0?limit=1"),
 }
+FIXED = {"deepgram": "v1/"}  # this connector forwards speech requests and nothing else, so there is nothing free to ask it
 
 
 class Unavailable(Exception):
@@ -80,6 +81,8 @@ class Gateway:
 
     def prefix(self, name):
         """The part of the path before the service's own, found once and remembered."""
+        if name in FIXED:
+            return FIXED[name]
         key = f"prefix.{name}"
         known = self.store.get(key, "")
         if known:

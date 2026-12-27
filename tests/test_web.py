@@ -1,11 +1,14 @@
 """The three sites, through real requests: your pages, the phone's door and the judges' showroom."""
 
+import html
 import http.client
 import json
 import re
 import socket
 import time
-from urllib.parse import urlencode
+from datetime import datetime
+from urllib.parse import unquote, urlencode
+from zoneinfo import ZoneInfo
 
 import pytest
 from fake_services import Fake
@@ -384,13 +387,86 @@ def test_the_real_test_asks_first_and_stop_deletes(site):
     assert c.post("/live/stop", b"").status == 204
     assert c.say("off", 0).status == 403  # the record and its key are gone
     script = (web.STATIC / "live.js").read_text(encoding="utf-8")
-    assert script.index("await navigator.getBattery()") > script.index('$("agree").addEventListener("click"')
+    looks = [script[:m.start()] for m in re.finditer(r"navigator\.getBattery\(\)", script)]
+    assert len(looks) == 2, "it looks at the charger in two places"
+    assert looks[0].rindex("async function carryOn") > looks[0].rindex("sessionStorage.setItem")  # a test that was already allowed
+    assert looks[1].rindex('".agree")) button.addEventListener("click"') > looks[1].rindex("carryOn(old)")
+    assert len(re.findall(r'class="main huge agree" disabled', page)) == 2  # it cannot be pressed before it works
 
 
-def test_a_visitor_cannot_fill_the_memory(site, monkeypatch):
-    monkeypatch.setattr(showroom, "LIVE_EVENTS", 3)
+def cut(c, off=50, on=20):
+    c.say("start", 1, 60)
+    c.say("off", 0, off)
+    c.sign("/live/answer", seq=2, answer="cut")
+    return json.loads(c.say("on", 1, on).text)
+
+
+def write(c, **typed):
+    return c.v.ask("POST", "/live/letter", urlencode(typed).encode(), **{"Sec-Fetch-Site": "same-origin"})
+
+
+def test_the_letter_from_the_real_test(site):
+    app = showroom.make()
+    c, other = Charger(site(app)), Charger(site(app))
+    assert write(c).status == 409  # nothing to write about yet
+    got = cut(c)
+    r = write(c)
+    assert r.status == 200 and 'name="name"' in r.text and 'name="account"' in r.text and "No address yet" in r.text
+    at = datetime.fromtimestamp(got["events"][1]["at"], ZoneInfo("Africa/Lagos"))
+    assert at.strftime("%H:%M:%S to ") in r.text and "(30 s)" in r.text and "[your name]" in r.text
+    assert "Sample" not in r.text and "The letter is ready" not in r.text  # it is not the sample house, and nothing was filled in
+    bad = write(c, done=1, email="nope")
+    assert "Type your name." in bad.text and "Type one of these two numbers." in bad.text and "does not look like one email" in bad.text
+    good = write(c, done=1, name=" Ada\r\nBcc: x <b>Obi</b> ", meter="0412 77", line="Surulere 3", email="care@power.example")
+    assert "The letter is ready." in good.text and "<b>Obi" not in good.text
+    letter = html.unescape(re.search(r'<div class="text" lang="en">(.*?)</div>', good.text, re.S).group(1))
+    assert "Ada Bcc: x <b>Obi</b>\nMeter 0412 77" in letter and "my line (Surulere 3)" in letter
+    link = html.unescape(re.search(r'href="(mailto:[^"]+)"', good.text).group(1))
+    assert link.startswith("mailto:care@power.example?subject=Power%20cut") and unquote(link.split("&body=")[1]).replace("\r\n", "\n") == letter
+    assert "Ada" not in write(c).text  # what was typed is not kept
+    assert write(other).status == 409  # nobody reads another visitor's record
+    assert c.v.ask("POST", "/live/letter", b"", **{"Sec-Fetch-Site": "cross-site"}).status == 403
+    c.post("/live/stop", b"")
+    assert write(c).status == 403
+
+
+def test_the_letter_uses_the_visitors_own_clock(site):
     c = Charger(site(showroom.make()))
-    assert [c.say("beat", 1).status for _ in range(6)] == [200, 200, 200, 200, 403, 403]
+    for sent, used in ((b'{"tz":"America/New_York"}', "America/New_York"), (b'{"tz":"Nowhere/Land"}', "Africa/Lagos"), (b'{"tz":"../../etc"}', "Africa/Lagos"),
+                       (b'{"tz":7}', "Africa/Lagos"), (b"[" * 9000, "Africa/Lagos"), (b"", "Africa/Lagos")):
+        got = json.loads(c.post("/live/start", sent).text)
+        c.id, c.secret, c.seq = got["id"], got["secret"], 0
+        at = cut(c)["events"][1]["at"]
+        assert datetime.fromtimestamp(at, ZoneInfo(used)).strftime("%H:%M:%S to ") in write(c).text, sent[:30]
+
+
+def test_a_real_test_survives_a_server_restart(site):
+    """live.js keeps every line and says it all again to a server that has forgotten it."""
+    c = Charger(site(showroom.make()))
+    before = cut(c)
+    again = Charger(site(showroom.make()))
+    now = int(time.time() * 1000)
+    lines = [{"seq": e["seq"], "kind": e["kind"], "power": int(e["kind"] != "off"), "at": e["at"] * 1000} for e in reversed(before["events"])]
+    assert again.sign("/live/event", sent=now, events=lines).status == 200
+    again.sign("/live/answer", seq=2, answer="cut")
+    after = json.loads(again.sign("/live/event", sent=now, events=lines[-1:]).text)  # the last line twice changes nothing
+    assert [e["kind"] for e in after["events"]] == ["on", "off", "start"] and abs(after["dark"] - before["dark"]) <= 1
+
+
+def test_the_internet_is_checked_without_a_visitor(site):
+    v = site(showroom.make())
+    assert v.get("/live/ping").status == 204 and "room" not in v.cookies
+
+
+def test_the_real_test_in_every_language(site, spy):
+    app = showroom.make()
+    for code in words.LANGS:
+        c = Charger(site(app, code))
+        pages = [write(c).text, c.v.get("/live").text]
+        cut(c)
+        pages += [write(c).text, write(c, done=1, email="x").text, write(c, done=1, name="A", meter="1", email="a@b.co").text]
+        assert not any(re.search(r"\{\w+\}", p) for p in pages)
+    assert not spy()
 
 
 def test_answers_cannot_fill_the_memory(site, monkeypatch):
@@ -646,3 +722,17 @@ def test_settings_shows_the_address_for_the_phone():
     assert home.door_address("http--owedlight-home--default--org.sprites.app") == "https://door--owedlight-home--default--org.sprites.app/"
     for bad in ("localhost:8080", "owedlight-home-b35zb.sprites.app", "a.sprites.app.evil.example", "<b>.sprites.app", "", None):
         assert home.door_address(bad) == ""
+
+
+def test_files_are_kept_by_the_browser_until_one_changes(site):
+    v = site(showroom.make())
+    page = v.get("/live").text
+    for name in ("app.css", "app.js", "first.js", "live.js", "stage.js"):
+        assert web.file(name) in page
+        r = v.get(web.file(name))
+        assert r.status == 200 and "immutable" in r.headers["Cache-Control"] and r.text == (web.STATIC / name).read_text(encoding="utf-8")
+    old = v.get("/static/0123456789ab/app.js")  # a page that was open while the site was updated
+    assert old.status == 200 and old.headers["Cache-Control"] == "no-cache"
+    for bad in (f"/static/{web.BUILD}/../web.py", f"/static/{web.BUILD}/../../store.py", f"/static/{web.BUILD}/none.js", "/static/xyz/app.js", "/static/../web.py",
+                f"/static/{web.BUILD}/{web.BUILD}/../web.py", "/static/"):
+        assert v.get(bad).status == 404, bad

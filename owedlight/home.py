@@ -42,11 +42,7 @@ class Page:
 
 SAID = {"saved": "Saved.", "sent": "The letter has been sent.", "approved": "Approved.",
         "checked": "The evening check ran.", "removed": "Disconnected. The hours it saved are still in your record."}
-# What each connector does here, and whether Owedlight works without it.
-SERVICES = (("agentmail", "AgentMail", "Sends your letters. Without it no letter can go.", False),
-            ("box", "Box", "Keeps a second copy of each finished day.", True),
-            ("deepgram", "Deepgram", "Reads the 9 pm count aloud.", True),
-            ("openrouter", "OpenRouter", "Puts the letter in plainer words. A version that changes a number is thrown away.", True))
+
 
 
 def sorry(p, error):
@@ -59,11 +55,12 @@ def sorry(p, error):
 def questions(p):
     out = ""
     for q in record.open_questions(p.store)[:3]:
+        net = p.store.get("net." + q["device"], "")
         at = f"{letters.clock(q['at'], p.tz)}, {look.day_name(p.req, record.local_day(q['at'], p.tz).isoformat())}"
         out += f"""<div class="ask"><h2>{esc(p.t('What happened at {time}?', time=at))}</h2>
-<p>{esc(p.t('{device} stopped charging.', device=q['name']))}</p><div class="row">
+<p>{esc(p.t('{device} lost the internet.' if net else '{device} stopped charging.', device=q['name']))}</p><div class="row">
 {p.button('/answer', p.t('The power went'), 'main', event=q['id'], choice='cut')}
-{p.button('/answer', p.t('Someone unplugged it'), event=q['id'], choice='unplugged')}</div></div>"""
+{p.button('/answer', p.t('Only the internet stopped') if net else p.t('Someone unplugged it'), event=q['id'], choice='unplugged')}</div></div>"""
     return out
 
 
@@ -75,7 +72,7 @@ def today(p):
     last = s.one(newest.format(" where d.removed is null")) or s.one(newest.format(""))
     if last is None:
         title, text = ((t("{device} is connected but not watching yet.", device=here["name"]), t("Open the phone page on it and press Start watching.")) if here else
-                       (t("No phone is connected yet."), t("Connect an old Android phone or a laptop. The record starts the moment it does.")))
+                       (t("No phone is connected yet."), t("Connect an old phone or a laptop. The record starts the moment it does.")))
         link = "" if here else f'<p><a class="button main" href="/settings">{esc(t("Connect a device"))}</a></p>'
         return p.show(t("Today"), f"""<section class="stage"><div class="panel">{look.pick(p.req, CHOICE, "/")}{look.title(title)}
 <p class="lead">{esc(text)}</p>{link}</div>{look.bulb(True)}</section>""", ground="sea")
@@ -153,6 +150,26 @@ def record_page(p):
 <p><a class="button" href="/record.json" download="owedlight-record.json">{esc(t('Download the record'))}</a></p></section>""", ground="deep")
 
 
+def found(p, asked):
+    t, s = p.t, p.store
+    exact, near, trouble = letters.find(s, p.gw, asked)
+
+    def line(i):
+        kind, n = i.split("-")
+        if kind == "letter":
+            c = s.one("select * from claims where id = ?", int(n))
+            return f'<li><a href="/letters/{n}"><strong>{esc(c["subject"])}</strong><span>{esc(t("Your letter"))}</span></a></li>'
+        r = s.one("select * from replies where id = ?", int(n))
+        inside = f'<strong>{esc(r["subject"] or r["sender"])}</strong><span>{esc(t("Answer from {name}", name=r["sender"]))}</span>'
+        return f'<li><a href="/letters/{r["claim_id"]}">{inside}</a></li>' if r["claim_id"] else f'<li class="said"><strong>{esc(r["subject"] or r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>'
+
+    def part(title, ids):
+        return f'<h2>{esc(t(title))}</h2><ul class="mail">{"".join(map(line, ids))}</ul>' if ids else ""
+    none = "" if exact or near else f'<p class="lead">{esc(t("Nothing found."))}</p>'
+    return (none + part("With those words", exact) + part("Close in meaning", near) + (f'<p class="small">{esc(trouble)}</p>' if trouble else "")
+            + f'<p><a class="button" href="/letters">{esc(t("All letters"))}</a></p>')
+
+
 def letters_page(p):
     t, out = p.t, ""
     for c in p.store.all("select * from claims order by id desc"):
@@ -161,7 +178,11 @@ def letters_page(p):
             status = t({"paid": "Paid", "refused": "Refused", "waiting": "Waiting for an answer"}[c["outcome"]])
         out += (f'<li><a href="/letters/{c["id"]}"><strong>{esc(c["subject"])}</strong><span>{esc(status)}</span></a></li>')
     body = f'<ul class="mail">{out}</ul>' if out else f'<p class="lead">{esc(t("No letters yet. One is written when the record shows the company fell short."))}</p>'
-    lost = "".join(f'<li><strong>{esc(r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>' for r in
+    asked = " ".join(p.req.query.get("find", "").split())[:200]
+    if out or asked:
+        body = f"""<form class="find" method="get" action="/letters" role="search"><label>{esc(t("Find in your letters and the answers"))}
+<input type="search" name="find" value="{esc(asked)}" maxlength="200" required></label><button>{esc(t("Find"))}</button></form>""" + (found(p, asked) if asked else body)
+    lost = "" if asked else "".join(f'<li><strong>{esc(r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>' for r in
                    p.store.all("select * from replies where claim_id is null order by id desc limit 20"))
     other = f'<h2>{esc(t("Other mail"))}</h2><ul class="replies">{lost}</ul>' if lost else ""
     return p.show(t("Letters"), f'<section class="wide-page">{look.title(t("Letters"))}{body}{other}</section>', ground="coral")
@@ -256,7 +277,6 @@ def settings(p, typed=None, wrong=None):
         contacts += (f'<div class="part"><h3>{esc(t(title))}{tag}</h3><p class="small">{esc(t(note))}</p>'
                      + box(role + "_name", "Name", c["name"], size=80)
                      + box(role + "_address", "Complaints email", c["address"], size=200, more=' type="email"') + "</div>")
-    extra = f' <em class="opt">{esc(t("optional"))}</em>'
     devices = "".join(f"""<li><strong>{esc(d['name'])}</strong> <span>{esc(t('Last heard {time}', time=letters.clock(d['last'], p.tz) + ', ' + look.day_name(p.req, record.local_day(d['last'], p.tz).isoformat())) if d['last'] else t('Not heard from yet'))}</span>
 <button class="quiet" name="remove" value="{esc(d['id'])}" formnovalidate data-sure="{esc(t('Disconnect {name}? The hours it saved stay in your record. To use it again you need a new code.', name=d['name']))}">{esc(t('Disconnect'))}</button></li>""" for d in s.all(
         "select d.*, (select max(at) from events where device = d.id) last from devices d where removed is null order by created"))
@@ -264,12 +284,6 @@ def settings(p, typed=None, wrong=None):
     waiting = events.waiting_code(s, code)
     shown = (f"""<div class="code" role="status"><p>{esc(t('Type this on {name} before {time}:', name=waiting['name'], time=letters.clock(waiting['expires'], p.tz)))}</p>"""
              f"<strong>{esc(code)}</strong></div>") if waiting else ""
-    try:
-        found = p.gw.found()
-        links = "".join(f'<li><strong>{name}</strong> <span>{esc(t("Switched on") if key in found else t("Not switched on"))}</span>{extra if spare else ""}'
-                        f'<small>{esc(t(what))}</small></li>' for key, name, what, spare in SERVICES)
-    except (Unavailable, ValueError):
-        links = f"<li>{esc(t('This is not running on a Sprite, so there are no connectors here.'))}</li>"
     door = door_address(p.req.headers.get("X-Forwarded-Host") or p.req.headers.get("Host"))
     door = f'<p><code>{esc(door)}</code></p>' if door else ""
     said = SAID.get(p.req.query.get("said", ""))
@@ -292,9 +306,9 @@ def settings(p, typed=None, wrong=None):
 <div class="part"><p class="small">{esc(t('The company finds you by one of these two numbers. No letter can go without one.'))}</p>
 {box("account", "Account number", s.get("account"))}{box("meter", "Meter number", s.get("meter"))}</div>
 {box("line", "Name of your line", s.get("line"), "Also called the feeder. Leave it empty if you do not know it.", True)}
-{pick("lang", "Language for the spoken count", s.get("lang", "") or "en", words.LANGS, "Deepgram reads English and Spanish. For the others your browser reads it, if it has a voice.")}</div>
-<div id="contacts"><h2>{esc(t('Where letters go'))}</h2><p>{esc(t('Copy each address from the bill or the official website. Letters go nowhere else.'))}</p>{contacts}</div>
-<div id="services"><h2>{esc(t('Services'))}</h2><p>{esc(t('Tools from other companies that Owedlight can use. You switch them on and off in Fly.io, and their keys stay there.'))}</p><ul class="list">{links}</ul><div class="part">{secret}</div></div>
+{pick("lang", "Language for the spoken count", s.get("lang", "") or "en", words.LANGS, "Deepgram reads English and Spanish. For the others your browser reads it, if it has a voice." if p.gw.has("deepgram") else
+      "Your browser reads it, if it has a voice for this language.")}</div>
+<div id="contacts"><h2>{esc(t('Where letters go'))}</h2><p>{esc(t('Copy each address from the bill or the official website. Letters go nowhere else.'))}</p>{contacts}<div class="part">{secret}</div></div>
 </div><div class="save"><button class="main">{esc(t('Save'))}</button><p id="told" role="status"{' class="bad"' if wrong else ''}>{esc(told)}</p></div></form></section>""",
                      400 if wrong else 200)
 
