@@ -1,0 +1,18 @@
+{
+  "id": "gb-long-cut",
+  "place": "gb",
+  "kind": "long_cut",
+  "title": "One cut of more than 12 hours",
+  "says": "If fewer than 5,000 properties lose power for more than 12 hours in normal weather, each home gets a payment, and more for each further 12 hours. It should arrive without a claim.",
+  "after_hours": 12,
+  "amount": 100,
+  "step_hours": 12,
+  "step_amount": 45,
+  "currency": "GBP",
+  "to_role": "company",
+  "limit": "Storms and very large cuts have other limits and other amounts. This record cannot see how many homes were affected.",
+  "sources": [
+    {"name": "Ofgem, payments for power cuts", "url": "https://www.ofgem.gov.uk/your-energy-supply/problems-your-energy-supply/check-if-you-can-get-payment-power-cut"}
+  ],
+  "checked": "2026-12-26"
+}

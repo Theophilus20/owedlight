@@ -1,0 +1,18 @@
+{
+  "id": "gb-many-cuts",
+  "place": "gb",
+  "kind": "count_cuts",
+  "title": "More than four long cuts in a year",
+  "says": "If your power goes off more than four times between 1 April and 31 March, for at least three hours each time, you can claim an extra payment. Nobody pays it unless you ask.",
+  "cut_hours": 3,
+  "more_than": 4,
+  "year_starts": "04-01",
+  "amount": 100,
+  "currency": "GBP",
+  "to_role": "company",
+  "limit": "The network operator decides whether you get the payment.",
+  "sources": [
+    {"name": "Ofgem, payments for power cuts", "url": "https://www.ofgem.gov.uk/your-energy-supply/problems-your-energy-supply/check-if-you-can-get-payment-power-cut"}
+  ],
+  "checked": "2026-12-26"
+}

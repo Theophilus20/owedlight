@@ -1,0 +1,17 @@
+{
+  "id": "ng-band",
+  "place": "ng",
+  "kind": "hours_per_day",
+  "title": "Hours promised by your band",
+  "says": "Each band has a minimum number of hours of supply a day. If a Band A line falls short for seven days in a row, it must be moved down to the hours it really gets.",
+  "bands": {"A": 20, "B": 16, "C": 12, "D": 8, "E": 4},
+  "min_days": 3,
+  "full_days": 7,
+  "to_role": "company",
+  "limit": "Compensation is worked out for a whole line, from the company's own figures. Your record can back up a complaint, but it does not set the amount.",
+  "sources": [
+    {"name": "NERC, questions and answers", "url": "https://nerc.gov.ng/faq/"},
+    {"name": "NERC order for Jos, May 2025, section 11", "url": "https://nerc.gov.ng/wp-content/uploads/2025/05/JED_May_2025_051.pdf"}
+  ],
+  "checked": "2026-12-26"
+}

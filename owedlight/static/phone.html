@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#00241f">
+<title>Owedlight phone</title>
+<link rel="manifest" href="/phone.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/phone.css">
+<script src="/static/phone-words.js" defer></script>
+<script src="/static/phone.js" defer></script>
+</head>
+<body data-power="pair">
+<svg hidden><symbol id="bulb" viewBox="-6 -6 76 76"><path class="glass" d="M32 2C17.6 2 6 13.4 6 27.6c0 8.2 3.9 14 8.6 18.7 2.6 2.6 4.2 5 4.8 7.7h25.2c.6-2.7 2.2-5.1 4.8-7.7C54.1 41.6 58 35.8 58 27.6 58 13.4 46.4 2 32 2ZM20 57h24v3.2a2.4 2.4 0 0 1-2.4 2.4H22.4A2.4 2.4 0 0 1 20 60.2Z"/><g class="wire"><path d="M26 54V45C26 41 15.5 40.5 15.5 34V19.5"/><circle cx="28.4" cy="26.6" r="7.2"/><path d="M38 54V45c0-4.5 2.5-5.5 5-8.6M40.6 19.5v8.6a5.2 5.2 0 0 0 10.4 0v-8.6"/></g></symbol></svg>
+<header><span class="name"><svg class="mark" aria-hidden="true"><use href="#bulb"/></svg>Owedlight</span>
+<select id="lang" aria-label="Language"></select></header>
+
+<main id="pair" hidden>
+  <h1 data-t="pairTitle"></h1>
+  <p data-t="pairText"></p>
+  <form id="pairForm">
+    <label for="code" data-t="codeLabel"></label>
+    <input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12" placeholder="ABCD-2345" required>
+    <button class="big" data-t="pairButton"></button>
+  </form>
+</main>
+
+<main id="ready" hidden>
+  <h1 data-t="readyTitle"></h1>
+  <ol>
+    <li data-t="step1"></li>
+    <li data-t="step2"></li>
+    <li data-t="step3"></li>
+  </ol>
+  <button class="big" id="start" type="button" data-t="startButton"></button>
+</main>
+
+<main id="watch" hidden>
+  <h1 id="state" class="state" role="status"></h1>
+  <p id="since" class="since"></p>
+  <svg class="lamp" aria-hidden="true"><use href="#bulb"/></svg>
+  <section id="ask" hidden>
+    <h2 id="askText"></h2>
+    <button class="big" id="yes" type="button"></button>
+    <button class="big plain" id="no" type="button"></button>
+  </section>
+  <dl>
+    <div><dt data-t="sentLabel"></dt><dd id="sent"></dd></div>
+    <div><dt data-t="waitingLabel"></dt><dd id="waiting"></dd></div>
+    <div><dt data-t="batteryLabel"></dt><dd id="battery"></dd></div>
+    <div><dt data-t="screenLabel"></dt><dd id="screen"></dd></div>
+  </dl>
+  <button id="stop" type="button" class="quiet" data-t="stopButton"></button>
+</main>
+
+<p id="linked" class="linked" hidden><button id="leave" type="button" class="quiet" data-t="leaveButton"></button></p>
+<p id="problem" class="problem" role="alert" hidden></p>
+<div id="night" hidden><p id="nightClock"></p><p id="nightState"></p></div>
+<noscript>This page needs JavaScript to watch the charger.</noscript>
+</body>
+</html>

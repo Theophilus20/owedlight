@@ -1,0 +1,19 @@
+{
+  "id": "ny-long-cut",
+  "place": "ny",
+  "kind": "long_cut",
+  "title": "A widespread cut of 72 hours or more",
+  "says": "After 72 hours without power in a widespread cut, a home gets a credit for each further 24 hours. Spoiled food can be claimed too, if a list is sent within 14 days.",
+  "after_hours": 72,
+  "amount": 0,
+  "step_hours": 24,
+  "step_amount": 25,
+  "currency": "USD",
+  "list_within_days": 14,
+  "to_role": "company",
+  "limit": "The cut must count as widespread, and the company can ask the state to be excused.",
+  "sources": [
+    {"name": "New York Public Service Law, section 73", "url": "https://newyork.public.law/laws/n.y._public_service_law_section_73"}
+  ],
+  "checked": "2026-12-26"
+}
