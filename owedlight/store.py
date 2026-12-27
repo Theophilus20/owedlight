@@ -56,6 +56,9 @@ create table if not exists replies (
   id integer primary key, event_id text unique not null, claim_id integer references claims(id),
   sender text not null, subject text not null, body text not null, at integer not null);
 
+-- Sign-in passes and signed-in browsers, as fingerprints. See signin.py.
+create table if not exists passes (hash text primary key, kind text not null, expires integer not null);
+
 create table if not exists log (id integer primary key, at integer not null, what text not null);
 """
 

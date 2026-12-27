@@ -1,4 +1,4 @@
-"""The three sites, through real requests: your pages, the phone's door and the judges' showroom."""
+"""The site, through real requests: the sample house, the real test, what a phone talks to, and the owner's pages."""
 
 import html
 import http.client
@@ -13,7 +13,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from fake_services import Fake
 
-from owedlight import door, events, home, letters, showroom, web, words
+from owedlight import door, events, letters, showroom, signin, web, words
+from owedlight import site as whole
 from owedlight.gateway import Gateway
 from owedlight.store import Store
 
@@ -49,7 +50,7 @@ class Visitor:
     @property
     def key(self):
         if self.known_key is None:
-            found = re.search(r'name="key" value="(\w+)"', self.get("/settings").text)
+            found = re.search(r'name="key" value="(\w+)"', self.get("/home/settings").text)
             self.known_key = found.group(1) if found else ""
         return self.known_key
 
@@ -130,7 +131,7 @@ def test_the_door_pairs_and_records_and_shows_nothing_else(site, data):
         assert v.get(path).status == 404, path
     for path in ("/evening", "/settings", "/letters/1/send"):
         assert v.ask("POST", path, b"").status == 404, path
-    assert "Owedlight" in v.get("/").text and v.get("/worker.js").headers["Content-Type"] == "text/javascript"
+    assert "Owedlight" in v.get("/phone").text and v.get("/worker.js").headers["Content-Type"] == "text/javascript"
     store.close()
 
 
@@ -155,55 +156,56 @@ BLANK = {"place": "ng", "band": "A", "lang": "en", **dict.fromkeys(
 
 def test_a_letter_from_the_record_to_the_company(site, data):
     store, fake = Store(), Fake()
-    v = site(home.make(Store, lambda s: Gateway(s, fake.base + "/v1/gateway/list")))
-    assert "No phone is connected yet." in v.get("/").text
+    v = site(whole.make(Store, lambda s: Gateway(s, fake.base + "/v1/gateway/list"), unlocked=True))
+    assert "No phone is connected yet." in v.get("/home").text
     short_week(store)
-    assert "The light is on." in v.get("/").text
-    assert "The evening check ran." in v.post("/evening").text
-    assert "A letter is waiting for you" in v.get("/").text
-    page = v.get("/letters/1").text
+    assert "The light is on." in v.get("/home").text
+    assert "The evening check ran." in v.post("/home/evening").text
+    assert "A letter is waiting for you" in v.get("/home").text
+    page = v.get("/home/letters/1").text
     assert "There is no address for this letter yet." in page and "Send it to" not in page
-    v.post("/settings", **{**BLANK, "company_name": "Company", "company_address": "care@company.example"})
-    page = v.get("/letters/1").text
+    v.post("/home/settings", **{**BLANK, "company_name": "Company", "company_address": "care@company.example"})
+    page = v.get("/home/letters/1").text
     assert "The company needs your name and your account or meter number" in page and "Send it to" not in page
     told = {**BLANK, "company_name": "Company", "company_address": "care@company.example", "owner": "Ada"}
-    v.post("/settings", **told)
-    assert letters.NO_NUMBER in v.get("/letters/1").text and "Send it to" not in v.get("/letters/1").text  # a name is not enough
-    v.post("/settings", **{**told, "account": "7701"})
+    v.post("/home/settings", **told)
+    assert letters.NO_NUMBER in v.get("/home/letters/1").text and "Send it to" not in v.get("/home/letters/1").text  # a name is not enough
+    v.post("/home/settings", **{**told, "account": "7701"})
     assert "Thank you,\nAda\nAccount 7701" in letters.get(store, 1)["body"]
-    assert "Every number in it matches your record." in v.get("/letters/1").text
-    v.post("/letters/1/edit", subject="Supply hours", body=letters.get(store, 1)["body"])
-    page = v.get("/letters/1").text
+    assert "Every number in it matches your record." in v.get("/home/letters/1").text
+    v.post("/home/letters/1/edit", subject="Supply hours", body=letters.get(store, 1)["body"])
+    page = v.get("/home/letters/1").text
     seal = re.search(r'name="seal" value="(\w+)"', page).group(1)
 
-    v.post("/letters/1/edit", subject="Supply hours", body=letters.get(store, 1)["body"] + "\nYou owe me 90000 naira.")
-    assert "The letter changed after this page was opened" in v.post("/letters/1/send", seal=seal).text
+    v.post("/home/letters/1/edit", subject="Supply hours", body=letters.get(store, 1)["body"] + "\nYou owe me 90000 naira.")
+    assert "The letter changed after this page was opened" in v.post("/home/letters/1/send", seal=seal).text
     assert not fake.mail
-    page = v.get("/letters/1").text
+    page = v.get("/home/letters/1").text
     assert "These are not in your record: 90000" in page
     seal = re.search(r'name="seal" value="(\w+)"', page).group(1)
-    v.post("/letters/1/send", seal=seal)
+    v.post("/home/letters/1/send", seal=seal)
     assert not fake.mail and letters.get(store, 1)["status"] == "draft"  # the box was not ticked
-    assert "The letter has been sent." in v.post("/letters/1/send", seal=seal, checked="1").text
+    after = v.post("/home/letters/1/send", seal=seal, checked="1").text
+    assert after.index('class="tabs"') < after.index("The letter has been sent.") < after.index("<h1")  # under the menu, where it is read
     assert len(fake.mail) == 1 and "90000" in json.dumps(fake.mail[0])
-    v.post("/letters/1/send", seal=seal, checked="1")
-    v.post("/letters/1/again")
+    v.post("/home/letters/1/send", seal=seal, checked="1")
+    v.post("/home/letters/1/again")
     assert len(fake.mail) == 1
-    assert "Paid" in v.post("/letters/1/outcome", outcome="paid").text or "They paid" in v.get("/letters/1").text
+    assert "Paid" in v.post("/home/letters/1/outcome", outcome="paid").text or "They paid" in v.get("/home/letters/1").text
     store.close()
 
 
 def test_your_pages_refuse_forms_from_elsewhere(site, data):
     store = Store()
     short_week(store)
-    v = site(home.make(Store))
+    v = site(whole.make(Store, unlocked=True))
     key = v.key
     good = {**BLANK, "make": "code", "key": key}
-    assert v.ask("POST", "/settings", {**BLANK, "make": "code"}, **{"Sec-Fetch-Site": "same-origin"}).status == 403
-    assert v.ask("POST", "/settings", {**good, "key": "é"}, **{"Sec-Fetch-Site": "same-origin"}).status == 403
+    assert v.ask("POST", "/home/settings", {**BLANK, "make": "code"}, **{"Sec-Fetch-Site": "same-origin"}).status == 403
+    assert v.ask("POST", "/home/settings", {**good, "key": "é"}, **{"Sec-Fetch-Site": "same-origin"}).status == 403
     for head in ({"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "https://evil.example"}, {"Origin": "null"}):
-        assert v.ask("POST", "/settings", good, **head).status == 403, head
-    assert v.ask("POST", "/settings", good, Origin=f"http://127.0.0.1:{v.port}").status == 303
+        assert v.ask("POST", "/home/settings", good, **head).status == 403, head
+    assert v.ask("POST", "/home/settings", good, Origin=f"http://127.0.0.1:{v.port}").status == 303
     assert store.one("select count(*) from pair_codes")[0] == 1
     store.close()
 
@@ -213,16 +215,16 @@ def test_your_answers_change_the_day(site, data):
     p = short_week(store)
     now = int(time.time())
     p.say("off", now - 20, 0)
-    v = site(home.make(Store))
-    page = v.get("/").text
+    v = site(whole.make(Store, unlocked=True))
+    page = v.get("/home").text
     assert "The light is off." in page and "Someone unplugged it" in page
-    v.post("/answer", event=p.event(), choice="unplugged")
-    assert "Someone unplugged it" not in v.get("/").text
+    v.post("/home/answer", event=p.event(), choice="unplugged")
+    assert "Someone unplugged it" not in v.get("/home").text
     p.say("on", now - 10, 1)
-    v.post("/answer", event=p.event(), choice="generator")
-    assert "You said this is your own generator" in v.get("/").text
-    assert "That was not done." in v.post("/answer", event=p.event(), choice="cut").text
-    assert "That was not done." in v.post("/answer", event="abc", choice="cut").text
+    v.post("/home/answer", event=p.event(), choice="generator")
+    assert "You said this is your own generator" in v.get("/home").text
+    assert "That was not done." in v.post("/home/answer", event=p.event(), choice="cut").text
+    assert "That was not done." in v.post("/home/answer", event="abc", choice="cut").text
     store.close()
 
 
@@ -232,35 +234,35 @@ def test_every_page_of_yours_in_every_language(site, data, spy):
     letters.set_contact(store, "company", "<script>alert(1)</script>", "care@company.example")
     store.set("owner", '"><img src=x onerror=alert(1)>')
     store.set("line", "<b>line</b>")
-    make = home.make(Store, lambda s: Gateway(s, fake.base + "/v1/gateway/list"))
+    make = whole.make(Store, lambda s: Gateway(s, fake.base + "/v1/gateway/list"), unlocked=True)
     all_of_them = {code: site(make, code) for code in words.LANGS}
     en, es = all_of_them["en"], all_of_them["es"]
-    es.post("/evening")
+    es.post("/home/evening")
     letters.receive(store, {"event_type": "message.received", "event_id": "m1", "message": {
         "from": "care@company.example", "subject": "Re", "text": "<script>alert(2)</script>"}})
     p.say("off", int(time.time()) - 5, 0)
-    es.post("/settings", **{**BLANK, "company_address": "care@company.example", "owner": store.get("owner"), "account": "<u>9</u>", "line": store.get("line"), "device": "<i>x</i>", "make": "code"})
-    assert "&lt;i&gt;x&lt;/i&gt;" in es.get("/settings").text
+    es.post("/home/settings", **{**BLANK, "company_address": "care@company.example", "owner": store.get("owner"), "account": "<u>9</u>", "line": store.get("line"), "device": "<i>x</i>", "make": "code"})
+    assert "&lt;i&gt;x&lt;/i&gt;" in es.get("/home/settings").text
     for place in ("ng", "gb", "ny"):
         store.set("place", place)
-        for path in ("/", "/record", "/letters", "/letters/1", "/rules", "/settings", "/about"):
+        for path in ("/home", "/home/record", "/home/letters", "/home/letters/1", "/home/rules", "/home/settings", "/about"):
             for code, v in all_of_them.items():
                 r = v.get(path)
                 assert r.status == 200 and f'<html lang="{code}"' in r.text, (code, path, r.text[:200])
                 assert "<script>alert" not in r.text and "<img src=x" not in r.text and "<b>line" not in r.text and "<u>9" not in r.text
                 assert not re.search(r"\{\w+\}", r.text), path
-    es.post("/letters/1/edit", subject="", body="")
+    es.post("/home/letters/1/edit", subject="", body="")
     for v in all_of_them.values():
-        v.post("/settings", **{**BLANK, "company_name": "x", "regulator_address": "x", "mail_secret": "nope"})
-    es.post("/letters/1/send", seal=re.search(r'name="seal" value="(\w+)"', es.get("/letters/1").text).group(1))
+        v.post("/home/settings", **{**BLANK, "company_name": "x", "regulator_address": "x", "mail_secret": "nope"})
+    es.post("/home/letters/1/send", seal=re.search(r'name="seal" value="(\w+)"', es.get("/home/letters/1").text).group(1))
     for v in all_of_them.values():
-        assert v.get("/letters/1").status == 200 and v.get("/nothing").status == 404
-        assert v.post("/evening").status == 200
-    assert re.search(r"tuviste \d+ horas( y \d+ minutos?)? de luz", es.get("/").text) and "heures de courant" in all_of_them["fr"].get("/").text
+        assert v.get("/home/letters/1").status == 200 and v.get("/home/nothing").status == 404
+        assert v.post("/home/evening").status == 200
+    assert re.search(r"tuviste \d+ horas( y \d+ minutos?)? de luz", es.get("/home").text) and "heures de courant" in all_of_them["fr"].get("/home").text
     assert letters.get(store, 1)["status"] == "sent"
     assert not spy()
-    assert en.get("/letters/99").status == 404 and en.get("/letters/x").status == 404
-    assert "There is no page here." in en.get("/sweater").text
+    assert en.get("/home/letters/99").status == 404 and en.get("/home/letters/x").status == 404
+    assert "There is no page here." in en.get("/home/sweater").text
     store.close()
 
 
@@ -279,7 +281,7 @@ def test_a_page_says_when_a_device_goes_quiet(site, data):
     store = Store()
     from conftest import Phone
     Phone(store).say("start", int(time.time()) - 4 * 3600, 1)
-    assert "No word since" in site(home.make(Store)).get("/").text
+    assert "No word since" in site(whole.make(Store, unlocked=True)).get("/home").text
     store.close()
 
 
@@ -392,6 +394,101 @@ def test_the_real_test_asks_first_and_stop_deletes(site):
     assert looks[0].rindex("async function carryOn") > looks[0].rindex("sessionStorage.setItem")  # a test that was already allowed
     assert looks[1].rindex('".agree")) button.addEventListener("click"') > looks[1].rindex("carryOn(old)")
     assert len(re.findall(r'class="main huge agree" disabled', page)) == 2  # it cannot be pressed before it works
+
+
+def test_the_letter_opens_while_the_light_is_still_off(site):
+    c = Charger(site(showroom.make()))
+    c.say("start", 1, 60)
+    got = json.loads(c.say("off", 0, 50).text)
+    assert write(c).status == 409  # nobody has said it was a power cut
+    c.sign("/live/answer", seq=2, answer="cut")
+    began = datetime.fromtimestamp(got["events"][0]["at"], ZoneInfo("Africa/Lagos")).strftime("%H:%M:%S")
+    page = write(c).text
+    assert f"from {began}. It is still off." in page and "The light is still off." in page and "at this time:" in page
+    c.say("beat", 0, 30)  # a report in the middle does not end it
+    assert f"from {began}. It is still off." in write(c).text and " to " not in re.search(r"\n- (.*)", write(c).text).group(1)
+    c.say("on", 1, 20)
+    page = write(c).text
+    assert "still off" not in page and f"{began} to " in page and "(30 s)" in page and "The light came back at" in page
+    c.say("off", 0, 10)
+    assert "still off" not in write(c).text  # the second one has no answer yet
+    c.sign("/live/answer", seq=5, answer="unplugged")
+    assert "still off" not in write(c).text
+    c.sign("/live/answer", seq=5, answer="cut")  # changed their mind
+    page = write(c).text
+    assert "(30 s)" in page and "It is still off." in page and "at these times:" in page and "in all" not in page
+
+
+def test_no_sample_can_reach_the_real_services(site, data, monkeypatch):
+    fake = Fake()
+    store = Store()
+    v = site(whole.make(Store, lambda s: Gateway(s, fake.base + "/v1/gateway/list")))
+    monkeypatch.setenv("OWEDLIGHT_GATEWAY", fake.listing)
+    page = play(v, 9)
+    v.post("/approve", seal=re.search(r'name="seal" value="(\w+)"', v.get("/letter").text).group(1))
+    held = [v.post("/cheat", trick=name).text for name, *_ in showroom.CHEATS]
+    assert "Read the letter" in page and "The sample house is not connected to any email service." in held[-1]
+    assert all("It did not work." in p for p in held) and not fake.calls
+    store.close()
+
+
+# The sign-in
+
+def test_only_the_owner_gets_in(site, data):
+    store = Store()
+    short_week(store)
+    store.set("owner", "Ada Obi")
+    v = site(whole.make(Store, owner="https://owner.example/"))
+    for path in ("/home", "/home/record", "/home/letters", "/home/letters/1", "/home/settings", "/home/rules", "/home/record.json", "/home/evening.mp3", "/home/in"):
+        r = v.ask("GET", path)
+        assert "Ada Obi" not in r.text and "Hours" not in r.text and r.status == (200 if path == "/home" else 303 if path == "/home/in" else 401), path
+    assert 'href="https://owner.example/"' in v.get("/home").text and "Sign in</a>" in v.get("/").text
+    for path in ("/home/settings", "/home/evening", "/home/answer", "/home/letters/1/send", "/home/out"):
+        assert v.ask("POST", path, b"key=1", **{"Sec-Fetch-Site": "same-origin"}).status == 401, path
+    for old in ("/settings", "/record", "/letters", "/record.json", "/evening.mp3"):
+        assert v.get(old).status == 404, old
+
+    front = site(signin.front(Store, "https://site.example/"))
+    there = front.get("/").headers["Location"]
+    assert there.startswith("https://site.example/home/in?pass=")
+    enter = there.removeprefix("https://site.example")
+    assert v.ask("HEAD", enter).status == 303 and "home" not in v.cookies  # a link preview does not use it up
+    assert v.get(enter).headers["Location"] == "/home" and v.cookies["home"]
+    page = v.get("/home").text
+    assert "The light is on." in page and "Sign out" in page and "My home</a>" in v.get("/").text
+    assert 'value="Ada Obi"' in v.get("/home/settings").text
+    kept = " ".join(r[0] for r in store.all("select hash from passes"))
+    assert v.cookies["home"] not in kept and enter[-20:] not in kept
+
+    other = site(whole.make(Store))
+    assert other.get(enter).headers["Location"] == "/home" and "home" not in other.cookies  # it worked once
+    late = signin.give(store, "pass", 60, now=time.time() - 61)
+    assert other.get("/home/in?pass=" + late).status == 303 and "home" not in other.cookies
+    visit = signin.give(store, "visit", 60)
+    assert other.get("/home/in?pass=" + visit).status == 303 and "home" not in other.cookies  # one is not the other
+    other.cookies["home"] = signin.give(store, "pass", 60)
+    assert "These pages are private." in other.get("/home").text
+    other.cookies["home"] = "\"x"
+    assert "These pages are private." in other.get("/home").text
+
+    assert v.ask("POST", "/home/out", b"", **{"Sec-Fetch-Site": "cross-site"}).status == 403
+    mine = v.cookies["home"]
+    v.ask("POST", "/home/out", b"", **{"Sec-Fetch-Site": "same-origin"})
+    v.cookies["home"] = mine  # an old copy of the cookie is worth nothing
+    assert "These pages are private." in v.get("/home").text
+    store.close()
+
+
+def test_the_sign_in_page_in_every_language(site, data, spy):
+    app, store = whole.make(Store, owner="https://owner.example/"), Store()
+    for code in words.LANGS:
+        v = site(app, code)
+        assert v.get("/home").status == 200 and v.get("/home/settings").status == 401
+        v.cookies["home"] = signin.give(store, "visit", 60)
+        assert "/home/out" in v.get("/home").text
+    assert site(whole.make(Store)).get("/home").status == 200
+    assert not spy()
+    store.close()
 
 
 def cut(c, off=50, on=20):
@@ -543,43 +640,43 @@ def test_headers_and_switches(site):
 
 def test_one_save_keeps_the_code_and_everything_typed(site, data):
     store = Store()
-    v = site(home.make(Store))
-    page = v.get("/settings").text
+    v = site(whole.make(Store, unlocked=True))
+    page = v.get("/home/settings").text
     assert page.count("<form") == 1 and page.count(">Save<") == 1 and page.count(">optional<") == 4
     assert store.one("select count(*) from contacts")[0] == 0
 
     filled = {**BLANK, "owner": "Ada", "band": "B", "company_name": "Company", "company_address": "care@company.example"}
     shown = re.compile(r"<strong>(\w{4}-\w{4})</strong>")
-    page = v.post("/settings", **{**filled, "device": "Kitchen", "make": "code"}).text
+    page = v.post("/home/settings", **{**filled, "device": "Kitchen", "make": "code"}).text
     code = shown.search(page).group(1)  # making a code saved the rest too
     assert "Type this on Kitchen before" in page and 'value="Ada"' in page and store.get("band") == "B"
-    page = v.post("/settings", **{**filled, "meter": "12"}).text
+    page = v.post("/home/settings", **{**filled, "meter": "12"}).text
     assert "Saved." in page and shown.search(page).group(1) == code and store.get("meter") == "12"
-    v.get("/")
-    assert shown.search(v.get("/settings").text).group(1) == code
+    v.get("/home")
+    assert shown.search(v.get("/home/settings").text).group(1) == code
 
     # A mistake saves nothing, says which box, and gives back what was typed.
-    page = v.post("/settings", **{**filled, "owner": "Bo", "company_address": "care", "regulator_name": "R"}).text
+    page = v.post("/home/settings", **{**filled, "owner": "Bo", "company_address": "care", "regulator_name": "R"}).text
     assert page.count('aria-invalid="true"') == 2 and "Not saved." in page and 'value="Bo"' in page and 'value="care"' in page
     assert store.get("owner") == "Ada" and letters.contact(store, "company")["address"] == "care@company.example"
     # A new code still works then, and the secret is never sent back.
-    page = v.post("/settings", **{**filled, "mail_secret": "nope-7", "device": "Hall", "make": "code"}).text
+    page = v.post("/home/settings", **{**filled, "mail_secret": "nope-7", "device": "Hall", "make": "code"}).text
     second = shown.search(page).group(1)
     assert second != code and "nope-7" not in page and store.get("mail_secret") == ""
     for wrong in ({"band": ""}, {"band": "AB"}, {"place": "x"}, {"lang": "yo"}):
-        assert "That was not done." in v.post("/settings", **{**filled, **wrong}).text
+        assert "That was not done." in v.post("/home/settings", **{**filled, **wrong}).text
 
     # Once typed, the code goes and the device is on the list.
     device = events.pair(store, second.lower())
-    page = v.get("/settings").text
+    page = v.get("/home/settings").text
     assert not shown.search(page) and "<strong>Hall</strong>" in page
-    page = v.post("/settings", **{**filled, "remove": device["id"]}).text
+    page = v.post("/home/settings", **{**filled, "remove": device["id"]}).text
     assert "Disconnected. The hours it saved are still in your record." in page and "<strong>Hall</strong>" not in page
     # Empty boxes take the address away again.
-    v.post("/settings", **BLANK)
+    v.post("/home/settings", **BLANK)
     assert store.one("select count(*) from contacts")[0] == 0
     v.cookies["code"] = "<b>AAAA</b>"
-    assert "<b>AAAA" not in v.get("/settings").text
+    assert "<b>AAAA" not in v.get("/home/settings").text
     store.close()
 
 
@@ -604,67 +701,62 @@ def test_today_after_the_phone_is_disconnected(site, data, spy):
     now = int(time.time())
     p.say("off", now - 20, 0)
     events.answer(store, p.event(), "cut")
-    v = site(home.make(Store))
-    assert "The light is off." in v.get("/").text
+    v = site(whole.make(Store, unlocked=True))
+    assert "The light is off." in v.get("/home").text
     events.remove_device(store, p.id)
     for code in words.LANGS:
-        assert site(home.make(Store), code).get("/").status == 200
-    page = v.get("/").text
+        assert site(whole.make(Store, unlocked=True), code).get("/home").status == 200
+    page = v.get("/home").text
     assert "No phone is connected." in page and "The light is off." not in page and "Phone sent its last report at" in page
     assert "Connect a device" in page and "Today so far" in page and "data-out" not in page
     got = events.pair(store, events.new_code(store, "Hall"))
-    page = v.get("/").text
+    page = v.get("/home").text
     assert "Hall is connected but not watching yet." in page and "The light is off." not in page
     raw = json.dumps({"device": got["id"], "sent": now * 1000, "events": [
         {"seq": 1, "kind": "start", "power": 1, "at": (now - 60) * 1000}]}).encode()
     events.accept(store, got["id"], raw, events.signature(got["secret"], raw), now=now)
-    assert "The light is on." in v.get("/").text  # the newer report of the lost phone does not win
+    assert "The light is on." in v.get("/home").text  # the newer report of the lost phone does not win
     assert not spy()
     store.close()
 
 
 def test_a_phone_that_has_not_started_yet(site, data):
     store = Store()
-    v = site(home.make(Store))
-    assert "No phone is connected yet." in v.get("/").text
+    v = site(whole.make(Store, unlocked=True))
+    assert "No phone is connected yet." in v.get("/home").text
     events.pair(store, events.new_code(store, "Hall"))
-    page = v.get("/").text
+    page = v.get("/home").text
     assert "Hall is connected but not watching yet." in page and "No phone is connected" not in page
     store.close()
 
 
 def test_the_choice_between_the_sample_and_the_real_test(site, data):
-    v = site(showroom.make())
+    v = site(whole.make(Store, unlocked=True))
     first, real = v.get("/").text, v.get("/live").text
     assert '<a href="/" aria-current=page>Sample house</a><a href="/live">Real test</a></div>' in first
     assert '<a href="/">Sample house</a><a href="/live" aria-current=page>Real test</a></div>' in real
     v.post("/pull")
     assert 'class="pick"' not in v.get("/").text and 'class="path"' in v.get("/").text  # the steps take its place
-    store = Store()
-    mine = site(home.make(Store), "fr").get("/").text
-    link = home.SAMPLE_SITE + "set?lang=fr&amp;back=/"
-    assert f'<a href="/" aria-current=page>Ma maison</a><a href="{link}">' in mine
-    assert home.SAMPLE_SITE not in mine[mine.index("<nav"):mine.index("</nav>")]
-    store.close()
 
 
 def test_the_footer_links_to_every_page(site, data):
-    for app, nav in ((showroom.make(), showroom.NAV), (home.make(Store), home.NAV)):
-        v = site(app)
-        for path in ("/", "/about", "/nothing-here"):
+    for unlocked, last in ((False, "Sign in"), (True, "My home")):
+        v = site(whole.make(Store, unlocked=unlocked))
+        for path in ("/", "/about", "/nothing-here", "/home", "/home/nothing-here"):
             page = v.get(path).text
-            foot = page[page.index("<footer>"):]
-            assert foot.count("<li>") == len(nav) + 2 and all(f">{name}</a>" in foot for _, name in nav)
+            foot, names = page[page.index("<footer>"):], [name for _, name in showroom.NAV[:-1]] + [last]
+            assert foot.count("<li>") == len(names) + 2 and all(f">{name}</a>" in foot for name in names)
+            assert all(f">{name}</a>" in page[page.index("<nav"):page.index("</nav>")] for name in names)
             assert foot.count('rel="noreferrer"') == 2 and "Counts the hours your house has no electricity" in foot
 
 
 def test_odd_requests_get_a_plain_answer(site, data):
-    mine, judges, phone_door = site(home.make(Store)), site(showroom.make()), site(door.make(Store))
-    for path in ("/letters/99999999999999999999999", "/letters/0", "/letters/1/send", "/letters/x"):
+    mine = judges = phone_door = site(whole.make(Store, unlocked=True))
+    for path in ("/home/letters/99999999999999999999999", "/home/letters/0", "/home/letters/1/send", "/home/letters/x"):
         assert mine.get(path).status == 404, path
-    assert mine.post("/answer", event="9" * 40, choice="cut").status == 400
+    assert mine.post("/home/answer", event="9" * 40, choice="cut").status == 400
     many = "&".join(f"a{i}=1" for i in range(90))
-    for v in (mine, judges, phone_door):
+    for v in (mine,):
         assert v.get("/?" + many).status == 400
         with socket.create_connection(("127.0.0.1", v.port), 5) as raw:
             raw.sendall(b"GET http://[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
@@ -689,23 +781,23 @@ def test_a_cookie_only_travels_over_https(site):
 def test_the_page_of_a_letter_whose_days_changed(site, data, spy):
     store = Store()
     p = short_week(store)
-    v = site(home.make(Store))
-    v.post("/evening")
-    assert "Send it to" in v.get("/letters/1").text or "Add the address" in v.get("/letters/1").text
+    v = site(whole.make(Store, unlocked=True))
+    v.post("/home/evening")
+    assert "Send it to" in v.get("/home/letters/1").text or "Add the address" in v.get("/home/letters/1").text
     letters.set_contact(store, "company", "Eko", "care@company.example")
     for r in store.all("select id from events where kind = 'off'"):
-        v.post("/answer", event=r["id"], choice="unplugged")
-    page = v.get("/letters/1").text
+        v.post("/home/answer", event=r["id"], choice="unplugged")
+    page = v.get("/home/letters/1").text
     assert "Your record changed after this letter was written" in page and "Send it to" not in page
-    v.post("/evening")
-    assert v.get("/letters/1").status == 404
+    v.post("/home/evening")
+    assert v.get("/home/letters/1").status == 404
     store.db.execute("insert into claims (rule, period, facts, to_role, subject, body, record, original, worded_by, status, sent_at, created)"
                      " values ('ng-band', 'x', '{}', 'company', 'S', 'B', 'r', 'S', 'template', 'sending', ?, 1)", (int(time.time()),))
     n = store.one("select max(id) from claims")[0]
-    assert "It is being sent" in v.get(f"/letters/{n}").text and "Was it sent?" not in v.get(f"/letters/{n}").text
+    assert "It is being sent" in v.get(f"/home/letters/{n}").text and "Was it sent?" not in v.get(f"/home/letters/{n}").text
     store.db.execute("update claims set sent_at = sent_at - 300 where id = ?", (n,))
-    assert "Was it sent?" in v.get(f"/letters/{n}").text
-    v.post(f"/letters/{n}/unclear", went="0")
+    assert "Was it sent?" in v.get(f"/home/letters/{n}").text
+    v.post(f"/home/letters/{n}/unclear", went="0")
     assert store.one("select status from claims where id = ?", n)[0] == "draft"
     store.close()
 
@@ -718,10 +810,11 @@ def test_a_code_stops_showing_when_it_ends(data):
     store.close()
 
 
-def test_settings_shows_the_address_for_the_phone():
-    assert home.door_address("http--owedlight-home--default--org.sprites.app") == "https://door--owedlight-home--default--org.sprites.app/"
-    for bad in ("localhost:8080", "owedlight-home-b35zb.sprites.app", "a.sprites.app.evil.example", "<b>.sprites.app", "", None):
-        assert home.door_address(bad) == ""
+def test_settings_shows_the_address_for_the_phone(site, data):
+    v = site(whole.make(Store, unlocked=True))
+    assert f"<code>http://127.0.0.1:{v.port}/phone</code>" in v.get("/home/settings").text
+    assert "<code>https://mine.sprites.app/phone</code>" in v.ask("GET", "/home/settings", Host="mine.sprites.app").text
+    assert "<b>" not in v.ask("GET", "/home/settings", Host="<b>.sprites.app").text
 
 
 def test_files_are_kept_by_the_browser_until_one_changes(site):

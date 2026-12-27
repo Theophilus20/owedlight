@@ -1,4 +1,4 @@
-"""The one public address of the home Sprite.
+"""The part of the site that phones and laptops talk to.
 
 It serves the phone page, and takes in three things: a pairing code, messages signed by a
 paired device, and mail signed by AgentMail. It shows nothing from the record.
@@ -9,8 +9,14 @@ import json
 from . import events, letters, services, web
 from .store import data_dir
 
-PAGES = {"/": "phone.html", "/worker.js": "worker.js", "/phone.webmanifest": "phone.webmanifest"}
+PAGES = {"/phone": "phone.html", "/worker.js": "worker.js", "/phone.webmanifest": "phone.webmanifest"}
 CLIPS = {"gone-en.mp3", "gone-es.mp3", "back-en.mp3", "back-es.mp3"}
+
+TAKES = {*PAGES, "/pair", "/event", "/answer", "/leave", "/mail"}
+
+
+def takes(path):
+    return path in TAKES or path.startswith("/clip/")
 
 
 def make(store_of):

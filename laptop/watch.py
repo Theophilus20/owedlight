@@ -1,6 +1,6 @@
 """Watches a laptop's charger instead of a phone's. Needs only Python 3.9 or later.
 
-    python watch.py https://door--owedlight-home--default--YOUR-ORG.sprites.app
+    python watch.py https://YOUR-SPRITE.sprites.app
 """
 
 import argparse
@@ -186,7 +186,7 @@ def main():
         sys.exit("This computer cannot tell whether it is plugged in.")
     url = args.url or (json.loads(FILE.read_text()).get("url") if FILE.exists() else None)
     if not url or not re.match(r"https://|http://(localhost|127\.0\.0\.1)[:/]", url):
-        sys.exit("Give the https address of your Sprite's door.")
+        sys.exit("Give the https address of your Owedlight site.")
     w = Watcher(url)
     if args.leave:
         if not w.me.get("id"):

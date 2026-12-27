@@ -57,10 +57,18 @@ def exact_words(seconds):
     return " ".join(p for p in (f"{h} h" if h else "", f"{m} min" if m else "", f"{s} s" if s and not h else "") if p) or "0 s"
 
 
+def still_off(store):
+    """When the cut that is going on now began. None if the light is on, or nobody said it is a power cut."""
+    row = store.one("select id, at from events where power = 0 and id > coalesce((select max(id) from events where power = 1), 0) order by id limit 1")
+    said = row and store.one("select answer from answers where event_id = ? order by id desc limit 1", row["id"])
+    return row["at"] if said and said["answer"] == "cut" else None
+
+
 def times_letter(store, owner="", account="", meter="", line=""):
     """A letter with the start and end of every cut, to the second. None if the record has no cut."""
-    tz, cuts = store.get("tz"), record.cuts(record.timeline(store))
-    if not cuts:
+    tz, since = store.get("tz"), still_off(store)
+    cuts = [c for c in record.cuts(record.timeline(store)) if since is None or c["to"] <= since]
+    if not cuts and since is None:
         return None
 
     def at(moment):
@@ -70,8 +78,11 @@ def times_letter(store, owner="", account="", meter="", line=""):
         return day_words(record.local_day(moment, tz).isoformat())
     listed = "\n".join(f"- {day(c['from'])}, {at(c['from'])} to {'' if day(c['to']) == day(c['from']) else day(c['to']) + ', '}{at(c['to'])}"
                        f" ({exact_words(c['to'] - c['from'])})" for c in cuts)
-    many, dates = len(cuts) > 1, sorted({record.local_day(c[k], tz) for c in cuts for k in ("from", "to")})
-    total = f"\n\nThat is {exact_words(sum(c['to'] - c['from'] for c in cuts))} in all." if many else ""
+    if since is not None:
+        listed += ("\n" if cuts else "") + f"- {day(since)}, from {at(since)}. It is still off."
+    many = len(cuts) + (since is not None) > 1
+    dates = sorted({record.local_day(c[k], tz) for c in cuts for k in ("from", "to")} | ({record.local_day(since, tz)} if since is not None else set()))
+    total = f"\n\nThat is {exact_words(sum(c['to'] - c['from'] for c in cuts))} in all." if many and since is None else ""
     numbers = "\n".join(f"{name} {value}" for name, value in (("Account", account), ("Meter", meter)) if value)
     body = (f"Hello,\n\nMy home had no electricity at {'these times' if many else 'this time'}:\n\n{listed}{total}\n\n"
             f"A device in my home wrote down each time as it happened. Please send me the times you recorded for "

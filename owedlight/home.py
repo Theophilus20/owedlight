@@ -1,8 +1,7 @@
-"""Your own pages. They sit on a private address that only you can open."""
+"""The owner's pages, under /home. `signin.py` decides who gets to see them."""
 
 import hmac
 import json
-import os
 import re
 import time
 
@@ -11,12 +10,10 @@ from .gateway import Gateway, Unavailable
 from .store import data_dir
 from .web import esc
 
-SAMPLE_SITE = os.environ.get("OWEDLIGHT_SAMPLE_SITE") or "https://owedlight-showroom-cams3.sprites.app/"
-CHOICE = [("/", "My house"), (SAMPLE_SITE, "Sample house")]
-NAV = [("/", "Today"), ("/record", "Record"), ("/letters", "Letters"),
-       ("/rules", "The rules"), ("/settings", "Settings"), ("/about", "About"), CHOICE[1]]
+NAV = showroom.NAV
+TABS = [("/home", "Today"), ("/home/record", "Record"), ("/home/letters", "Letters"), ("/home/rules", "My rules"), ("/home/settings", "Settings")]
 BANDS = tuple("ABCDE")
-LETTER = re.compile(r"/letters/([1-9][0-9]{0,8})(?:/([a-z]+))?")
+LETTER = re.compile(r"/home/letters/([1-9][0-9]{0,8})(?:/([a-z]+))?")
 ZONES = {"ng": "Africa/Lagos", "gb": "Europe/London", "ny": "America/New_York"}
 STATUS = {"draft": "Waiting for you", "approved": "Approved, not sent", "sending": "Being sent", "unclear": "Not sure it was sent",
           "sent": "Sent"}
@@ -37,7 +34,14 @@ class Page:
 
     def show(self, title, body, status=200, ground="cream", out=False):
         note = self.req.query.get("said", "")
-        return look.page(self.req, title, NAV, body, status, SAID.get(note) and self.t(SAID[note]) or "", out, ground)
+        return look.page(self.req, title, NAV, self.tabs(SAID.get(note) and self.t(SAID[note])) + body, status, "", out, ground)
+
+    def tabs(self, note=""):
+        here = self.req.path
+        links = "".join(f'<a href="{href}"{" aria-current=page" if here == href or (href != "/home" and here.startswith(href + "/")) else ""}>{esc(self.t(name))}</a>'
+                        for href, name in TABS)
+        leave = f'<form method="post" action="/home/out"><button class="quiet">{esc(self.t("Sign out"))}</button></form>' if self.req.mine == "signed in" else ""
+        return f'<div class="tabs"><div role="navigation" aria-label="{esc(self.t("My home"))}">{links}</div>{leave}</div>' + (f'<p class="note" role="status">{esc(note)}</p>' if note else "")
 
 
 SAID = {"saved": "Saved.", "sent": "The letter has been sent.", "approved": "Approved.",
@@ -46,7 +50,7 @@ SAID = {"saved": "Saved.", "sent": "The letter has been sent.", "approved": "App
 
 
 def sorry(p, error):
-    back = p.req.headers.get("Referer") or "/"
+    back = p.req.headers.get("Referer") or "/home"
     path = web.urlsplit(back).path
     return p.show(p.t("Not done"), f"""<section class="wide-page"><div>{look.title(p.t('That was not done.'))}
 <p class="lead">{esc(p.t(str(error)))}</p><p><a class="button main" href="{esc(web.back_to(path))}">{esc(p.t('Go back'))}</a></p></div></section>""", 400)
@@ -59,8 +63,8 @@ def questions(p):
         at = f"{letters.clock(q['at'], p.tz)}, {look.day_name(p.req, record.local_day(q['at'], p.tz).isoformat())}"
         out += f"""<div class="ask"><h2>{esc(p.t('What happened at {time}?', time=at))}</h2>
 <p>{esc(p.t('{device} lost the internet.' if net else '{device} stopped charging.', device=q['name']))}</p><div class="row">
-{p.button('/answer', p.t('The power went'), 'main', event=q['id'], choice='cut')}
-{p.button('/answer', p.t('Only the internet stopped') if net else p.t('Someone unplugged it'), event=q['id'], choice='unplugged')}</div></div>"""
+{p.button('/home/answer', p.t('The power went'), 'main', event=q['id'], choice='cut')}
+{p.button('/home/answer', p.t('Only the internet stopped') if net else p.t('Someone unplugged it'), event=q['id'], choice='unplugged')}</div></div>"""
     return out
 
 
@@ -73,8 +77,8 @@ def today(p):
     if last is None:
         title, text = ((t("{device} is connected but not watching yet.", device=here["name"]), t("Open the phone page on it and press Start watching.")) if here else
                        (t("No phone is connected yet."), t("Connect an old phone or a laptop. The record starts the moment it does.")))
-        link = "" if here else f'<p><a class="button main" href="/settings">{esc(t("Connect a device"))}</a></p>'
-        return p.show(t("Today"), f"""<section class="stage"><div class="panel">{look.pick(p.req, CHOICE, "/")}{look.title(title)}
+        link = "" if here else f'<p><a class="button main" href="/home/settings">{esc(t("Connect a device"))}</a></p>'
+        return p.show(t("Today"), f"""<section class="stage"><div class="panel">{look.title(title)}
 <p class="lead">{esc(text)}</p>{link}</div>{look.bulb(True)}</section>""", ground="sea")
     line = record.timeline(s)
     week = look.week(p.req, s, p.now, line)
@@ -90,7 +94,7 @@ def today(p):
         when = letters.clock(last["at"], p.tz) + ", " + look.day_name(p.req, record.local_day(last["at"], p.tz).isoformat())
         title = t("No phone is connected.")
         text = t("{device} sent its last report at {time}. Nothing is being counted now. The hours it saved are below.", device=last["name"], time=when)
-        link = f'<p><a class="button main" href="/settings">{esc(t("Connect a device"))}</a></p>'
+        link = f'<p><a class="button main" href="/home/settings">{esc(t("Connect a device"))}</a></p>'
     elif quiet:
         title = t("No word since {time}.", time=letters.clock(last["at"], p.tz))
         text = t("{device} has not checked in. Its internet may be down, or its page may be closed. These hours count as unknown until it does.", device=last["name"])
@@ -101,9 +105,9 @@ def today(p):
     if last["power"] and not quiet and last["kind"] in ("on", "gap", "beat"):
         ev = s.one("select e.id, (select answer from answers where event_id = e.id order by id desc limit 1) said from events e where device = ? and at = ? and power = 1 order by id limit 1", last["device"], since)
         if ev and ev["said"] != "generator":
-            gen = f'<details class="small"><summary>{esc(t("Is this your own power?"))}</summary>{p.button("/answer", t("Yes, my generator or inverter is on"), event=ev["id"], choice="generator")}</details>'
+            gen = f'<details class="small"><summary>{esc(t("Is this your own power?"))}</summary>{p.button("/home/answer", t("Yes, my generator or inverter is on"), event=ev["id"], choice="generator")}</details>'
         elif ev:
-            gen = f'<p class="small">{esc(t("You said this is your own generator, so these hours count as a power cut."))}</p>' + p.button("/answer", t("The power is back"), event=ev["id"], choice="grid")
+            gen = f'<p class="small">{esc(t("You said this is your own generator, so these hours count as a power cut."))}</p>' + p.button("/home/answer", t("The power is back"), event=ev["id"], choice="grid")
     start, _ = record.day_bounds(record.local_day(p.now, p.tz), p.tz)
     until = max(start, min(p.now, record.covered_until(s)))
     spoken = s.get("evening.text", "")
@@ -112,16 +116,16 @@ def today(p):
         when = letters.clock(int(s.get("evening.at")), p.tz)
         same = p.req.lang == (s.get("lang", "") or "en")
         spoken = spoken if same else json.loads(s.get("evening.said", "{}")).get(p.req.lang, spoken)
-        player = '<audio controls preload="none" src="/evening.mp3"></audio>' if same and s.get("evening.audio", "") else \
+        player = '<audio controls preload="none" src="/home/evening.mp3"></audio>' if same and s.get("evening.audio", "") else \
             f'<button type="button" data-read="{esc(spoken)}" hidden>{esc(t("Read it aloud"))}</button>'
         speech = f'<div class="said"><h2>{esc(t("The count at {time}", time=when))}</h2><p>{esc(spoken)}</p>{player}</div>'
     waiting = s.one("select count(*) from claims where status in ('draft', 'approved', 'unclear')")[0]
-    mail = f'<p><a class="button main" href="/letters">{esc(t("A letter is waiting for you"))}</a></p>' if waiting else ""
+    mail = f'<p><a class="button main" href="/home/letters">{esc(t("A letter is waiting for you"))}</a></p>' if waiting else ""
     broken = f'<p class="alarm">{esc(t("Page {n} of the record was changed after it was written. No letters will be made until this is looked at.", n=s.get("broken")))}</p>' if s.get("broken", "") else ""
     promised = rules.book()["ng-band"]["bands"].get(s.get("band")) if s.get("place") == "ng" else None
-    return p.show(t("Today"), f"""<section class="stage"><div class="panel">{look.pick(p.req, CHOICE, "/")}{broken}{look.title(title)}<p class="lead">{esc(text)}</p>{link}{gen}
+    return p.show(t("Today"), f"""<section class="stage"><div class="panel">{broken}{look.title(title)}<p class="lead">{esc(text)}</p>{link}{gen}
 {questions(p)}{mail}<h2>{esc(t('Today so far'))}</h2>{look.day_strip(week['days'][-1][1])}{look.tally_lines(p.req, record.tally(line, start, until))}{speech}
-{p.button('/evening', t('Run the 9 pm check now'), 'quiet')}</div>
+{p.button('/home/evening', t('Run the 9 pm check now'), 'quiet')}</div>
 {look.bulb(bool(last['power']) and not quiet)}</section>
 {look.week_part(p.req, week, t('Your week'), promised)}""", ground="sea", out=not last["power"] and not quiet)
 
@@ -147,7 +151,7 @@ def record_page(p):
     return p.show(t("Record"), f"""<section class="wide-page">{look.title(t('One page for each day.'))}
 <p class="lead">{esc(t('Each page has a fingerprint of the page before it, so a changed page no longer matches. If you answer a question late, a correction is added and the old page stays.'))}</p>
 <p class="{'alarm' if bad else 'fine'}">{esc(state)}</p><div class="wide sheet"><table class="plain days"><thead><tr>{head}</tr></thead><tbody>{out}</tbody></table></div>
-<p><a class="button" href="/record.json" download="owedlight-record.json">{esc(t('Download the record'))}</a></p></section>""", ground="deep")
+<p><a class="button" href="/home/record.json" download="owedlight-record.json">{esc(t('Download the record'))}</a></p></section>""", ground="deep")
 
 
 def found(p, asked):
@@ -158,16 +162,16 @@ def found(p, asked):
         kind, n = i.split("-")
         if kind == "letter":
             c = s.one("select * from claims where id = ?", int(n))
-            return f'<li><a href="/letters/{n}"><strong>{esc(c["subject"])}</strong><span>{esc(t("Your letter"))}</span></a></li>'
+            return f'<li><a href="/home/letters/{n}"><strong>{esc(c["subject"])}</strong><span>{esc(t("Your letter"))}</span></a></li>'
         r = s.one("select * from replies where id = ?", int(n))
         inside = f'<strong>{esc(r["subject"] or r["sender"])}</strong><span>{esc(t("Answer from {name}", name=r["sender"]))}</span>'
-        return f'<li><a href="/letters/{r["claim_id"]}">{inside}</a></li>' if r["claim_id"] else f'<li class="said"><strong>{esc(r["subject"] or r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>'
+        return f'<li><a href="/home/letters/{r["claim_id"]}">{inside}</a></li>' if r["claim_id"] else f'<li class="said"><strong>{esc(r["subject"] or r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>'
 
     def part(title, ids):
         return f'<h2>{esc(t(title))}</h2><ul class="mail">{"".join(map(line, ids))}</ul>' if ids else ""
     none = "" if exact or near else f'<p class="lead">{esc(t("Nothing found."))}</p>'
     return (none + part("With those words", exact) + part("Close in meaning", near) + (f'<p class="small">{esc(trouble)}</p>' if trouble else "")
-            + f'<p><a class="button" href="/letters">{esc(t("All letters"))}</a></p>')
+            + f'<p><a class="button" href="/home/letters">{esc(t("All letters"))}</a></p>')
 
 
 def letters_page(p):
@@ -176,11 +180,11 @@ def letters_page(p):
         status = t(STATUS[c["status"]])
         if c["status"] == "sent" and c["outcome"]:
             status = t({"paid": "Paid", "refused": "Refused", "waiting": "Waiting for an answer"}[c["outcome"]])
-        out += (f'<li><a href="/letters/{c["id"]}"><strong>{esc(c["subject"])}</strong><span>{esc(status)}</span></a></li>')
+        out += (f'<li><a href="/home/letters/{c["id"]}"><strong>{esc(c["subject"])}</strong><span>{esc(status)}</span></a></li>')
     body = f'<ul class="mail">{out}</ul>' if out else f'<p class="lead">{esc(t("No letters yet. One is written when the record shows the company fell short."))}</p>'
     asked = " ".join(p.req.query.get("find", "").split())[:200]
     if out or asked:
-        body = f"""<form class="find" method="get" action="/letters" role="search"><label>{esc(t("Find in your letters and the answers"))}
+        body = f"""<form class="find" method="get" action="/home/letters" role="search"><label>{esc(t("Find in your letters and the answers"))}
 <input type="search" name="find" value="{esc(asked)}" maxlength="200" required></label><button>{esc(t("Find"))}</button></form>""" + (found(p, asked) if asked else body)
     lost = "" if asked else "".join(f'<li><strong>{esc(r["sender"])}</strong><p class="text">{esc(r["body"][:1500])}</p></li>' for r in
                    p.store.all("select * from replies where claim_id is null order by id desc limit 20"))
@@ -192,18 +196,18 @@ def letter_page(p, claim):
     t, s = p.t, p.store
     who = letters.contact(s, claim["to_role"])
     to = claim["sent_to"] or (who["address"] if who else "")
-    path = f"/letters/{claim['id']}"
+    path = f"/home/letters/{claim['id']}"
     act = ""
     if claim["error"]:
         act += f'<p class="alarm">{esc(t(claim["error"]))}</p>'
     if claim["status"] in ("draft", "approved"):
         if who is None:
-            act += f'<p class="alarm">{esc(t("There is no address for this letter yet."))}</p><p><a class="button main" href="/settings#contacts">{esc(t("Add the address"))}</a></p>'
+            act += f'<p class="alarm">{esc(t("There is no address for this letter yet."))}</p><p><a class="button main" href="/home/settings#contacts">{esc(t("Add the address"))}</a></p>'
         elif letters.stale(s, claim):
-            act += f'<p class="alarm">{esc(t("Your record changed after this letter was written. Run the 9 pm check, then read it again."))}</p>' + p.button("/evening", t("Run the 9 pm check now"), "main")
+            act += f'<p class="alarm">{esc(t("Your record changed after this letter was written. Run the 9 pm check, then read it again."))}</p>' + p.button("/home/evening", t("Run the 9 pm check now"), "main")
         elif letters.NO_NAME in claim["body"] or letters.NO_NUMBER in claim["body"]:
             act += (f'<p class="alarm">{esc(t("The company needs your name and your account or meter number to find you."))}</p>'
-                    f'<p><a class="button main" href="/settings#home">{esc(t("Add them in Settings"))}</a></p>')
+                    f'<p><a class="button main" href="/home/settings#home">{esc(t("Add them in Settings"))}</a></p>')
         elif "[your" in claim["body"]:
             act += f'<p class="alarm">{esc(t("Fill in the parts in square brackets first."))}</p>'
         elif claim["status"] == "draft":
@@ -244,12 +248,6 @@ def rules_page(p):
 <div class="cards">{cards}</div></section>""", ground="yellow")
 
 
-def door_address(host):
-    """On Fly.io this page is http--NAME--default--ORG.sprites.app, and the door is door--NAME--default--ORG."""
-    found = re.fullmatch(r"http--([a-z0-9-]+--default--[a-z0-9-]+\.sprites\.app)", host or "")
-    return f"https://door--{found.group(1)}/" if found else ""
-
-
 def settings(p, typed=None, wrong=None):
     """One form and one Save for the whole page. After a mistake, `typed` puts back everything that was written."""
     t, s, wrong = p.t, p.store, wrong or {}
@@ -284,8 +282,8 @@ def settings(p, typed=None, wrong=None):
     waiting = events.waiting_code(s, code)
     shown = (f"""<div class="code" role="status"><p>{esc(t('Type this on {name} before {time}:', name=waiting['name'], time=letters.clock(waiting['expires'], p.tz)))}</p>"""
              f"<strong>{esc(code)}</strong></div>") if waiting else ""
-    door = door_address(p.req.headers.get("X-Forwarded-Host") or p.req.headers.get("Host"))
-    door = f'<p><code>{esc(door)}</code></p>' if door else ""
+    host = p.req.headers.get("X-Forwarded-Host") or p.req.headers.get("Host") or ""
+    phone = f'<p><code>{"https" if p.req.https else "http"}://{esc(host)}/phone</code></p>'
     said = SAID.get(p.req.query.get("said", ""))
     told = t("Not saved. Look at the box marked in red.") if wrong else t(said) if said else ""
     secret = label("mail_secret", "AgentMail signing secret", f'<input name="mail_secret" type="password" autocomplete="new-password" placeholder="'
@@ -293,13 +291,13 @@ def settings(p, typed=None, wrong=None):
                    "Answers always reach your AgentMail inbox. To read them here too, make a webhook there and paste its signing secret.", True)
     secret = f'<details{" open" if "mail_secret" in wrong else ""}><summary>{esc(t("Show the answers here too"))}</summary>{secret}</details>'
     # The first button is what the Enter key presses, so it has to be Save.
-    return look.page(p.req, t("Settings"), NAV, f"""<section class="wide-page">{look.title(t('Settings'))}
-<form id="settings" method="post" action="/settings" data-lost="{esc(t('Not saved. Check the internet, then press Save again.'))}">
+    return look.page(p.req, t("Settings"), NAV, p.tabs() + f"""<section class="wide-page">{look.title(t('Settings'))}
+<form id="settings" method="post" action="/home/settings" data-lost="{esc(t('Not saved. Check the internet, then press Save again.'))}">
 <input type="hidden" name="key" value="{s.secret('form_key')}"><button class="enter" tabindex="-1" aria-hidden="true"></button><div class="cards settings">
 <div id="devices"><h2>{esc(t('Connected devices'))}</h2><ul class="list">{devices or '<li>' + esc(t('Nothing yet')) + '</li>'}</ul>{shown}<div class="part">
 {box("device", "Name for a new device", "", optional=True, size=40, more=f' placeholder="{esc(t("Kitchen phone"))}"')}
 <button name="make" value="code" formnovalidate>{esc(t('Make a code'))}</button></div>
-<p class="small">{esc(t('Open the public address of this Sprite on the phone and type the code there. Use a socket that goes dead in a power cut.'))}</p>{door}</div>
+<p class="small">{esc(t('Open this address on the phone and type the code there. Use a socket that goes dead in a power cut.'))}</p>{phone}</div>
 <div id="home"><h2>{esc(t('Your home'))}</h2>{pick("place", "Place", s.get("place"), {k: t(v) for k, v in rules.PLACES.items()})}
 {pick("band", "Band, in Nigeria", s.get("band"), {b: b for b in BANDS}, "It is on your bill or prepaid receipt.")}
 {box("owner", "Your name", s.get("owner"), "Needed before a letter can be sent.")}
@@ -351,24 +349,24 @@ def save_settings(p, form):
         code = events.new_code(s, form["device"].strip() or p.t("Phone"))
         p.req.cookie("code", code, seconds=events.CODE_LIFE)
         p.req.cookies["code"] = code
-    return settings(p, form, wrong) if wrong else web.go("/settings?said=" + ("removed" if form.get("remove") else "saved"))
+    return settings(p, form, wrong) if wrong else web.go("/home/settings?said=" + ("removed" if form.get("remove") else "saved"))
 
 
 def post(p, path, form):
     s, gw = p.store, p.gw
-    if path == "/answer":
+    if path == "/home/answer":
         events.answer(s, int(form["event"]), form["choice"])
         chain.close_days(s)
-        return web.go("/")
-    if path == "/evening":
+        return web.go("/home")
+    if path == "/home/evening":
         evening.run(s, None, gw, say=lambda *_: None)
-        return web.go("/?said=checked")
-    if path == "/settings":
+        return web.go("/home?said=checked")
+    if path == "/home/settings":
         return save_settings(p, form)
     found = LETTER.fullmatch(path)
     if found and found.group(2):
         n, act = int(found.group(1)), found.group(2)
-        here = f"/letters/{n}"
+        here = f"/home/letters/{n}"
         if act == "edit":
             letters.edit(s, n, form["subject"], form["body"])
             return web.go(here + "?said=saved")
@@ -387,7 +385,7 @@ def post(p, path, form):
             letters.set_outcome(s, n, form["outcome"])
             return web.go(here + "?said=saved")
         if act == "escalate":
-            return web.go(f"/letters/{letters.escalate(s, n)}")
+            return web.go(f"/home/letters/{letters.escalate(s, n)}")
     return None
 
 
@@ -406,20 +404,18 @@ def make(store_of, gateway_of=Gateway):
                     return sorry(p, e)
                 except (KeyError, ValueError, OverflowError):
                     return sorry(p, "Something was missing from the form.")
-            pages = {"/": today, "/record": record_page, "/letters": letters_page,
-                     "/rules": rules_page, "/settings": settings}
+            pages = {"/home": today, "/home/record": record_page, "/home/letters": letters_page,
+                     "/home/rules": rules_page, "/home/settings": settings}
             if req.path in pages:
                 return pages[req.path](p)
-            if req.path == "/about":
-                return showroom.about(req, NAV)
             found = LETTER.fullmatch(req.path)
             if found and not found.group(2):
                 claim = store.one("select * from claims where id = ?", int(found.group(1)))
                 return letter_page(p, claim) if claim else None
-            if req.path == "/evening.mp3" and store.get("evening.audio", ""):
+            if req.path == "/home/evening.mp3" and store.get("evening.audio", ""):
                 file = data_dir() / "audio" / "evening.mp3"
                 return web.Reply(file.read_bytes(), 200, "audio/mpeg") if file.is_file() else None
-            if req.path == "/record.json":
+            if req.path == "/home/record.json":
                 return web.as_json([dict(r) for r in chain.pages(store)])
             return look.lost(req, NAV) if req.method == "GET" else None
         finally:

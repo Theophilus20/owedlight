@@ -303,7 +303,7 @@ addEventListener("online", () => { retryAt = 0; flush(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && me.watching) { stayOn(); tick(); } });
 // Another tab was connected or started. Show the same thing here.
 addEventListener("storage", (e) => { if (e.key === KEY && !battery && !other && !me.watching) location.reload(); });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/worker.js").catch(() => {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/worker.js", { scope: "/phone" }).catch(() => {});
 show();
 if (me.id && me.watching) watch(false);
 // Last of all, and never waited for: with the router dead this request could hang.

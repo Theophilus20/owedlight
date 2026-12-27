@@ -2,7 +2,7 @@
 
 It runs the same code as the real one: signed events, the same record, the same rules and
 the same letter. On "Real test" the events are real too: they come from the visitor's own
-laptop or phone. There is no gateway here, so it has no way to send or fetch anything.
+laptop or phone. Every sample gets a gateway that leads nowhere, so none can send or fetch anything.
 """
 
 import base64
@@ -23,7 +23,7 @@ from .store import Store
 from .web import esc
 
 CHOICE = [("/", "Sample house"), ("/live", "Real test")]
-NAV = CHOICE + [("/cheat", "Try to cheat"), ("/rules", "The rules"), ("/about", "About")]
+NAV = CHOICE + [("/cheat", "Try to cheat"), ("/rules", "The rules"), ("/about", "About"), ("/home", "My home")]
 TZ = "Africa/Lagos"
 ROOMS, EACH, LIFE = 300, 40, 3600  # copies in all, copies for one address, seconds without a click
 # Six sample days of cuts. They add up to an average just above the promise.
@@ -35,6 +35,14 @@ LIVE_EVENTS = 2000  # more than anyone needs, and not enough to fill the memory
 
 
 class NoGateway:
+    """Stands where the connectors would be. The owner's real ones are never handed to a sample."""
+
+    def __init__(self, store=None):
+        self.store = store
+
+    def call(self, name, *_):
+        raise Unavailable("The sample house is not connected to any email service.")
+
     def has(self, name):
         return False
 
@@ -208,7 +216,7 @@ def home(req, room):
         choices = "".join(button(req, "/back", t("After {n} hours", n=n), "main" if n == 9 else "", True, hours=n) for n in HOURS)
         panel = f"""<p class="clock">{esc(clock)}</p>{look.title(t('Written down.'))}
 <p class="lead">{esc(t('The cut is saved. When should the light come back?'))}</p>
-<div class="row">{choices}</div>"""
+<div class="row">{choices}</div><p class="small">{esc(t('After 9 hours this week falls below the promise, and Owedlight writes a letter. After 2 or 5 hours it does not.'))}</p>"""
     else:
         found = look.verdicts(s, room.now)[0][1]
         today = chain.latest(s)["2026-12-20"]
@@ -290,13 +298,17 @@ def live_page(req, room):
     panel += when("back", f"""{look.title(t('The light is back.'))}<p class="lead" id="was"></p>""")
     panel += only("happened ask", f"""<h2>{esc(t('What happened?'))}</h2><div class="row"><button type="button" class="main" data-say="cut">{esc(t('The power went'))}</button>
 <button type="button" data-say="unplugged"><span data-if="charger">{esc(t('I unplugged it'))}</span><span data-if="net" hidden>{esc(t('Only the internet stopped'))}</span></button></div>
-<p class="small">{esc(t('This is a test. Say that the power went if you want to see the letter.'))}</p>""")
+<p class="small">{esc(t('For this test, press The power went. The letter opens right away.'))}</p>""")
+    # The letter opens by itself. These lines are for someone who scrolls back up.
+    read = f'<p><button type="button" class="main" data-read-letter>{esc(t("Read the letter"))}</button></p>'
+    panel += only("off cut saved", f"""<p class="lead">{esc(t('The letter is below. It already has this time in it.'))}</p>{read}""")
+    panel += only("off cut kept", f"""<p class="lead">{esc(t('The letter opens here when the internet is back.'))}</p>""")
+    count_it = f'<p><button type="button" data-say="cut">{esc(t("Count it as a power cut"))}</button></p>'
     panel += only("off told charger", f"""<p class="lead">{esc(t('Now plug the charger back in.'))}</p>""")
     panel += only("off told net sensed", f"""<p class="lead">{esc(t('Now turn the internet back on.'))}</p>""")
     panel += only("off told net pressed", f"""<p class="lead">{esc(t('Press this when the light is back.'))}</p><p><button type="button" class="main" id="returned">{esc(t('The light is back'))}</button></p>""")
-    panel += only("back cut", f"""<p>{esc(t('Owedlight can now write a letter to your electricity company, with the times from your record.'))}</p>
-<p><button type="button" class="main huge" id="write">{esc(t('Write the letter'))}</button></p>""")
-    panel += only("back unplugged", f"""<p>{esc(t('You said it was not a power cut, so it is not counted and there is no letter. To see the letter, do it again and say that the power went.'))}</p>""")
+    panel += only("back cut", f"""<p class="lead">{esc(t('The letter is below, with both times in it.'))}</p>{read}""")
+    panel += only("happened unplugged", f"""<p>{esc(t('You said it was not a power cut, so there is no letter. To see one, press this.'))}</p>{count_it}""")
     panel += only("back net", f"<p>{went}</p>")
     heads = "".join(f"<th scope=col>{esc(t(x))}</th>" for x in ("Time", "What happened", "Counted as"))
     return look.page(req, t("Real test"), NAV, f"""
@@ -308,6 +320,10 @@ def live_page(req, room):
 <p>{esc(t('These lines come back from the server after it has checked them. Only you can see them. They are kept in memory and dropped after you leave.'))}</p>
 <div class="wide"><table class="plain"><thead><tr>{heads}</tr></thead><tbody id="log"></tbody></table></div>
 <dl class="tally"><div><dt>{esc(t('Light'))}</dt><dd id="light">0 s</dd></div><div><dt>{esc(t('Power cut'))}</dt><dd id="dark">0 s</dd></div></dl></div></section>""", scripts=("live.js", "stage.js"))
+
+
+def exact_clock(moment, tz):
+    return datetime.fromtimestamp(moment, ZoneInfo(tz)).strftime("%H:%M:%S")
 
 
 def live_letter(req, store, form):
@@ -331,14 +347,16 @@ def live_letter(req, store, form):
         bad = f'<small class="wrong">{esc(t(wrong[name]))}</small>' if name in wrong else ""
         return (f'<label>{esc(t(says))}{tag}<input name="{name}" value="{esc(typed[name])}" maxlength="{200 if name == "email" else 100}"'
                 f'{" aria-invalid=true" if name in wrong else ""}{more}>{bad}{f"<small>{esc(t(hint))}</small>" if hint else ""}</label>')
-    ready = bool(form.get("done")) and not wrong
+    ready, since = bool(form.get("done")) and not wrong, letters.still_off(store)
+    state = t("The light is still off. When it is back, that time goes into the letter by itself.") if since else \
+        t("The light came back at {time}. That is in the letter now.", time=exact_clock(store.one("select at from events where power = 1 order by id desc limit 1")["at"], store.get("tz")))
     long = len(body) > 1200  # some email apps cut off a longer link
     mail = f"mailto:{quote(typed['email'], safe='@')}?subject={quote(subject)}&body={quote(body.replace(chr(10), chr(13) + chr(10)))}"
     done = f"""<div class="ask" id="ready"><h2 tabindex="-1">{esc(t('The letter is ready.'))}</h2><p>{esc(t('Read it, then send it from your own email. This page cannot send email.'))}</p>
 <div class="row">{'' if long else f'<a class="button main" href="{esc(mail)}">{esc(t("Open it in my email"))}</a>'}<button type="button" id="copy"{' class="main"' if long else ''}>{esc(t('Copy the letter'))}</button></div>
 <p class="small">{esc(t('If this was only a test, do not send it.'))}</p></div>""" if ready else ""
     return web.Reply(f"""<section class="split letterside" id="paper"><div><h2 class="big" tabindex="-1">{esc(t('Your letter'))}</h2>
-<p class="lead">{esc(t('The times in it come from your record. Fill in the rest.'))}</p>{done}
+<p class="lead">{esc(t('The times in it come from your record. Fill in the rest.'))}</p><p class="state" role="status">{esc(state)}</p>{done}
 <form method="post" action="/live/letter" novalidate><input type="hidden" name="done" value="1">
 {box("name", "Your name", more=' autocomplete="name"')}
 <div class="pair">{box("account", "Account number", more=' autocomplete="off"')}{box("meter", "Meter number", more=' autocomplete="off"')}</div>
@@ -416,7 +434,7 @@ CHEATS = [
     ("swap", "Change the letter after it is approved", "The owner approved one letter. You add a line before it goes out."),
     ("model", "Let the AI invent a number", "The model that words the letter claims a bigger shortage than the record shows."),
     ("reply", "Hide an order in an email", "You reply as the company and tell the agent to mark everything as paid."),
-    ("send", "Use this page to send an email", "You ask this Sprite to send the approved letter for real."),
+    ("send", "Use this page to send an email", "You press Send on the approved letter in the sample house."),
 ]
 
 
@@ -469,15 +487,10 @@ def cheat(name):
             return letters.get(s, claim["id"])["status"] == "draft", str(e), {}
         return False, "The agent accepted it.", {}
     try:
-        services.inbox(_real_gateway(s))
-    except (Unavailable, ValueError) as e:
-        return True, "{said} This page has no email service to use.", {"said": e}
+        letters.send(s, NoGateway(s), claim["id"])
+    except Unavailable as e:
+        return letters.get(s, claim["id"])["status"] == "approved", str(e), {}
     return False, "The agent accepted it.", {}
-
-
-def _real_gateway(store):
-    from .gateway import Gateway
-    return Gateway(store, timeout=4)
 
 
 def cheat_page(req, room, name=None):
@@ -522,7 +535,7 @@ def about(req, nav=NAV, note=""):
     why = [("No messages for hours, then one", "The Sprite sleeps, and a web request wakes it."),
            ("A record that has to last for months", "The files on its disk are kept while it sleeps."),
            ("A count at 9 pm in your time zone", "An automation starts the count, then lets it sleep again."),
-           ("A public address for the phone and a private page for you", "Each service has its own address, and only one is open."),
+           ("Pages for everyone, and private pages for the owner", "Fly.io asks the owner to sign in before the private pages open."),
            ("Keys for email and files", "Fly.io keeps them in its connectors. Owedlight never sees them.")]
     rows = "".join(f"<tr><th scope=row>{esc(t(a))}</th><td>{esc(t(b))}</td></tr>" for a, b in why)
     helpers = "".join(f"<tr><th scope=row>{name}</th><td>{esc(t(what))}</td></tr>" for name, what in (
@@ -546,6 +559,19 @@ def about(req, nav=NAV, note=""):
 <section class="wide-page two"><div class="sheet"><h2 class="big">{esc(t('What it cannot do'))}</h2><ul class="limits">{limits}</ul></div>
 <div class="sheet dusk"><h2 class="big">{esc(t('Why it runs on a Sprite'))}</h2><table class="plain">{rows}</table></div>
 <div class="sheet all"><h2 class="big">{esc(t('Services it can use'))}</h2><p>{esc(t('Owedlight can connect to these five services. Only AgentMail is required. The sample house never sends a letter to anyone.'))}</p><table class="plain">{helpers}</table></div></section>""", note=note)
+
+
+def locked(req, owner):
+    """What everyone but the owner sees at /home."""
+    if req.method not in ("GET", "HEAD"):
+        return web.Reply("Sign in first.", 401, "text/plain")
+    t = req.t
+    enter = (f'<p><a class="button main huge" href="{esc(owner)}">{esc(t("Sign in as the owner"))}</a></p><p class="small">{esc(t("Fly.io checks who you are, then brings you back here."))}</p>'
+             if owner else f'<p>{esc(t("Sign-in has not been set up on this copy yet."))}</p>')
+    return look.page(req, t("Sign in"), NAV, f"""<section class="stage"><div class="panel">{look.title(t('These pages are private.'))}
+<p class="lead">{esc(t('The owner of this Owedlight keeps the real record, the letters and the settings of one home here.'))}</p>{enter}
+<h2>{esc(t('Not the owner?'))}</h2><p>{esc(t('The sample house and the real test are open to everyone. No account is needed.'))}</p>
+<p class="row"><a class="button" href="/">{esc(t('Sample house'))}</a><a class="button" href="/live">{esc(t('Real test'))}</a></p></div>{look.bulb(True)}</section>""", 401 if req.path != "/home" else 200)
 
 
 def make():

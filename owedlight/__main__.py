@@ -1,10 +1,14 @@
-"""Commands: home, door, showroom, evening, doctor."""
+"""python -m owedlight          the whole site
+python -m owedlight --mine   the same on your own computer, without a sign-in
+python -m owedlight evening  the 9 pm count
+python -m owedlight doctor   says what works"""
 
 import argparse
+import os
 import sys
 from zoneinfo import ZoneInfo
 
-from . import door, evening, services, showroom, web
+from . import evening, services, signin, site, web
 from .gateway import WANTED, Gateway, Unavailable
 from .store import Store, data_dir
 
@@ -32,20 +36,21 @@ def doctor(store):
 
 def main():
     ask = argparse.ArgumentParser(prog="owedlight")
-    ask.add_argument("what", choices=["home", "door", "showroom", "evening", "doctor"])
+    ask.add_argument("what", nargs="?", default="site", choices=["site", "evening", "doctor"])
     ask.add_argument("--port", type=int, default=8080)
+    ask.add_argument("--owner-port", type=int, help="the private address, which only does the sign-in")
+    ask.add_argument("--mine", action="store_true", help="for your own computer: no sign-in, and no other computer can open it")
     args = ask.parse_args()
-    if args.what == "showroom":
-        web.run(showroom.make(), args.port, "Showroom")
-    elif args.what == "door":
-        web.run(door.make(Store), args.port, "Door")
-    elif args.what == "home":
-        from . import home
-        web.run(home.make(Store), args.port, "Home")
-    elif args.what == "evening":
+    if args.what == "evening":
         evening.run(Store())
-    else:
+    elif args.what == "doctor":
         doctor(Store())
+    elif args.mine:
+        web.run(site.make(Store, unlocked=True), args.port, "127.0.0.1")
+    else:
+        here, owner = os.environ.get("OWEDLIGHT_SITE", ""), os.environ.get("OWEDLIGHT_OWNER", "")
+        web.run(site.make(Store, owner=owner), args.port,
+                also=(signin.front(Store, here), args.owner_port) if args.owner_port and here else None)
 
 
 main()

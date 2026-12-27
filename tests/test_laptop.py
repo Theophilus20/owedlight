@@ -124,11 +124,12 @@ def test_a_clock_moved_back_does_not_block_the_laptop(setup):
 def test_one_bad_report_does_not_hold_up_the_rest(setup):
     w, store, run, clock, _ = setup
     run(20)
+    first = w.me["seq"]  # one line, or two near the end of an hour
     for i in range(1500):  # a long time offline, and one report older than the door accepts
         w.add("beat", clock["now"] - (100 * 86400 if i == 700 else 1))
     w.send()
-    assert w.me["queue"] == [] and store.one("select count(*) from events")[0] == 1500
-    assert store.one("select count(*) from events where seq = 702")[0] == 0
+    assert w.me["queue"] == [] and store.one("select count(*) from events")[0] == first + 1499
+    assert store.one("select count(*) from events where seq = ?", first + 701)[0] == 0
 
 
 def test_an_answer_cut_off_in_the_middle_does_not_stop_the_laptop(setup, monkeypatch):

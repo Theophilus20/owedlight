@@ -18,20 +18,20 @@ PAID = "https://businessday.ng/news/article/discos-begin-paying-out-compensation
 GROUND = {"sea": "#00b49b", "coral": "#e2625e", "yellow": "#ffdd00", "deep": "#004f46", "cream": "#fff1c4"}
 
 
-def to(req, href):
-    """A link to the sample site keeps the language."""
-    return esc(href if href.startswith("/") else f"{href}set?lang={req.lang}&back=/")
+def called(req, href, name):
+    """The owner's pages are a sign-in for everyone who has not signed in."""
+    return esc(req.t("Sign in" if href == "/home" and not req.mine else name))
 
 
 def pick(req, options, here):
     """The choice between the sample house and the real thing."""
-    links = "".join(f'<a href="{to(req, href)}"{" aria-current=page" if href == here else ""}>{esc(req.t(name))}</a>' for href, name in options)
+    links = "".join(f'<a href="{href}"{" aria-current=page" if href == here else ""}>{esc(req.t(name))}</a>' for href, name in options)
     return f'<div class="pick" role="group" aria-label="{esc(req.t("Choose what to try"))}">{links}</div>'
 
 
 def foot(req, nav):
     t = req.t
-    pages = "".join(f'<li><a href="{to(req, href)}">{esc(t(name))}</a></li>' for href, name in nav)
+    pages = "".join(f'<li><a href="{href}">{called(req, href, name)}</a></li>' for href, name in nav)
     proof = "".join(f'<li><a href="{url}" rel="noreferrer">{esc(t(name))}</a></li>' for url, name in (
         (LINES, "Band A lines in Lagos, August 2026"), (PAID, "Money paid back in Lagos, February 2026")))
     return f"""<footer><div class="about">{MARK}<div><p class="sign">Owedlight</p>
@@ -43,8 +43,8 @@ def foot(req, nav):
 def page(req, title, nav, body, status=200, note="", out=False, ground="sea", scripts=()):
     t, here = req.t, req.path
     links = "".join(
-        f'<a href="{href}"{" aria-current=page" if here == href or (href != "/" and here.startswith(href + "/")) else ""}>{esc(t(name))}</a>'
-        for href, name in nav if href.startswith("/"))
+        f'<a href="{href}"{" aria-current=page" if here == href or (href != "/" and here.startswith(href + "/")) else ""}>{called(req, href, name)}</a>'
+        for href, name in nav)
     tongues = "".join(
         f'<li><a href="/set?lang={code}&amp;back={esc(here)}" hreflang="{code}" lang="{code}"{" aria-current=true" if code == req.lang else ""}>{name}</a></li>'
         for code, name in words.LANGS.items())

@@ -8,13 +8,14 @@ At 9 pm every day it adds up the hours. If the electricity company gave less tha
 
 ## Try it now
 
-Open https://owedlight-showroom-cams3.sprites.app/
+Open https://owedlight-home-cams3.sprites.app/
 
 - **Sample house** is a house in Lagos with made-up days. Pull the plug, say why the light went, bring it back after 9 hours and read the letter.
-- **Real test** uses your own device. It asks first, and Stop deletes what it wrote down. In Chrome, Edge or Opera it watches the charger: take it out. Firefox, Safari and iPhones do not let a page see the charger, so there it watches the internet, which stops when the router loses power: turn off Wi-Fi. There is also a button to say the light went off. Your device signs the time, the server checks the signature, and the line appears in your record. When the light is back, press **Write the letter**, type your name and your account or meter number, and open the letter in your own email or copy it.
+- **Real test** uses your own device. It asks first, and Stop deletes what it wrote down. In Chrome, Edge or Opera it watches the charger: take it out. Firefox, Safari and iPhones do not let a page see the charger, so there it watches the internet, which stops when the router loses power: turn off Wi-Fi. There is also a button to say the light went off. Your device signs the time, the server checks the signature, and the line appears in your record. Press **The power went** and the letter opens right away. When the light is back, that time goes into it by itself. Type your name and your account or meter number, and open the letter in your own email or copy it.
 - **Try to cheat** has six buttons that try to fake a power cut, change the letter or send an email. The code answers each one.
+- **Sign in** is for the owner of the site. It leads to the real record, the letters and the settings.
 
-No account is needed.
+Everything except **Sign in** works without an account.
 
 ## Why
 
@@ -29,18 +30,23 @@ It also knows two rules in Great Britain and one in New York.
 | No messages for hours, then one | The Sprite sleeps, and a web request wakes it |
 | A record that lasts for months | The files on the Sprite's disk are kept while it sleeps |
 | A count at 9 pm local time | An automation with a time zone, which lets the Sprite sleep again afterwards |
-| A public address for the phone and a private page for the owner | Two services on one Sprite. Only `door` is public |
+| Pages for everyone, and private pages for the owner | Two addresses on one Sprite. One is the public site. The other is private and only does the sign-in |
 | Email, files, speech, search and wording without keys in the code | Connectors for AgentMail, Box, Deepgram, Pinecone and OpenRouter |
-| A page anyone can try | A second Sprite with no connectors |
 
-There are two Sprites. `owedlight-home` is yours. `owedlight-showroom` gives each visitor a sample home and a test record of their own, both in memory, and has no way to send anything.
+It is one site, one program and one Sprite.
 
 ```
-phone or laptop ── signed message ──> door (public)  ──┐
-                                                       ├── record on disk ── 9 pm count ── letter
-you ───────────── Fly.io sign-in ──> pages (private) ──┘                                     │
-                                                                    you press Send ── AgentMail
+visitor ───────── sample house, real test ──> kept in memory for that visitor, then dropped
+
+phone or laptop ── signed message ──┐
+                                    ├──> record on disk ── 9 pm count ── letter
+owner ─────────── Fly.io sign-in ───┘                                      │
+                                                    owner presses Send ── AgentMail
 ```
+
+Visitors never touch the owner's record. Each one gets a sample home and a test record in memory, with a stand-in where the connectors would be, so nothing a visitor does can send an email.
+
+When the owner presses **Sign in**, Fly.io checks who they are at the private address. That address hands over a pass that works once, for one minute, and the site swaps it for a cookie. Only fingerprints of both are saved.
 
 ## What it will not do
 
@@ -67,10 +73,10 @@ Each language is one file in `owedlight/words`. A test fails if a sentence is mi
 Python 3.10 or later. Nothing to install. On Windows, run `pip install tzdata` once.
 
 ```
-python -m owedlight showroom --port 8080
+python -m owedlight --mine
 ```
 
-Open http://localhost:8080. For the real one, start `python -m owedlight home --port 8080` and `python -m owedlight door --port 8081`.
+Open http://localhost:8080. `--mine` opens the owner's pages without a sign-in, and no other computer can reach it.
 
 Tests:
 
@@ -79,18 +85,17 @@ pip install pytest
 python -m pytest
 ```
 
-There are 185 of them. They run against stand-ins for the five services in `tests/fake_services.py`.
+There are 189 of them. They run against stand-ins for the five services in `tests/fake_services.py`.
 
 ## Put it on Fly.io
 
 Install [flyctl](https://fly.io/docs/flyctl/install/) and run `fly auth login`. Then, in PowerShell:
 
 ```
-.\deploy\setup.ps1 -Org your-org -What home
-.\deploy\setup.ps1 -Org your-org -What showroom
+.\deploy\setup.ps1 -Org your-org
 ```
 
-Each run creates one Sprite, starts it, sets a monthly spending limit of $2 and prints its address. `-Update` sends new code later.
+It creates the Sprite `owedlight-home`, starts the site, locks the sign-in address, sets a monthly spending limit of $2 and prints the address. Visitors use the same $2, so raise it with `-Dollars` if many people will come. `-Update` sends new code later.
 
 Then add the connectors in the Fly.io dashboard, under Sprites and then Connectors: AgentMail, Box, Deepgram, Pinecone and OpenRouter. Allow only `owedlight-home` to use them. Owedlight finds each one by itself, and `python -m owedlight doctor` on the Sprite says which ones work. All five are optional. Without AgentMail nothing can be sent, without Box there is no second copy, without Deepgram the browser reads the count aloud, without Pinecone the search on the Letters page only finds exact words, and without OpenRouter the plain letter is used.
 
@@ -100,7 +105,7 @@ The company finds a customer by number, so no letter can be sent until Settings 
 
 To disconnect a phone, press **Disconnect this phone** on its page, or **Disconnect** next to its name in Settings. For a laptop, run `python laptop/watch.py --leave`. The hours it saved stay in the record.
 
-To receive replies, make a webhook in AgentMail for `message.received` that points to `/mail` on your door address, and paste its signing secret in Settings.
+To receive replies, make a webhook in AgentMail for `message.received` that points to `/mail` on your site, and paste its signing secret in Settings.
 
 ## Files
 
@@ -116,7 +121,10 @@ To receive replies, make a webhook in AgentMail for `message.received` that poin
 | `owedlight/static/live.js` | Watches a visitor's own charger or internet on the public page |
 | `owedlight/static/phone.js` | Watches the charger or the Wi-Fi in a real house |
 | `owedlight/words/` | The languages |
-| `owedlight/home.py`, `door.py`, `showroom.py` | The three sites |
+| `owedlight/site.py` | Puts the parts below together |
+| `owedlight/showroom.py` | The sample house and the real test |
+| `owedlight/door.py` | What phones and laptops talk to |
+| `owedlight/home.py`, `signin.py` | The owner's pages and the sign-in |
 | `laptop/watch.py` | The laptop sensor |
 
 ## Colours and letters

@@ -44,6 +44,7 @@ class Request:
         lang = self.cookies.get("lang")
         self.lang = lang if lang in words.LANGS else words.choose(handler.headers.get("Accept-Language"))
         self.theme = self.cookies.get("theme") if self.cookies.get("theme") in ("light", "dark") else ""
+        self.mine = ""  # "signed in", or "open" on the owner's own computer
 
     def form(self):
         try:
@@ -194,9 +195,12 @@ def serve(app, port, host="0.0.0.0"):
     return server
 
 
-def run(app, port, name):
-    server = serve(app, port)
-    print(f"{name} is on port {server.server_port}", flush=True)
+def run(app, port, host="0.0.0.0", also=None):
+    """`also` is a second (app, port) in the same program."""
+    server = serve(app, port, host)
+    if also:
+        threading.Thread(target=serve(*also, host).serve_forever, daemon=True).start()
+    print(f"Owedlight is on port {server.server_port}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
